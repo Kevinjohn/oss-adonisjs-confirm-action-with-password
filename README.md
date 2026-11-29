@@ -189,11 +189,11 @@ export default class PackageCallbacksProvider {
 
 ### Browser example
 
-The [secure-note cookbook](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/blob/v0.17.0/docs/cookbook/password-confirmation.md)
-shows the complete two-step journey with Account Kit 0.7.0 and Confirm Action with Password 0.5.0:
-[Hypermedia](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/tree/v0.17.0/apps/hypermedia),
-[Inertia React](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/tree/v0.17.0/apps/inertia-react)
-and [Inertia Vue](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/tree/v0.17.0/apps/inertia-vue).
+The [secure-note cookbook](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/blob/v0.18.0/docs/cookbook/password-confirmation.md)
+shows the complete two-step journey with Account Kit 0.11.0 and Confirm Action with Password 0.7.0:
+[Hypermedia](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/tree/v0.18.0/apps/hypermedia),
+[Inertia React](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/tree/v0.18.0/apps/inertia-react)
+and [Inertia Vue](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/tree/v0.18.0/apps/inertia-vue).
 Each validates the request, obtains the current account input from `ctx.auth.use('web').current()`,
 rejects active masquerade and checks its durable pending note before consuming the proof with the
 write. The host owns request validation, resource checks, same-origin/CSRF protection, routes and
