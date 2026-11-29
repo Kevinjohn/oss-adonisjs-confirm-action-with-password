@@ -28,14 +28,12 @@ node ace configure @kevinjohn/adonisjs-confirm-action-with-password   # --users-
 
 Run `node ace migration:run` after both packages have been configured.
 
-If the original confirmations-table migration has already run, add a new migration in your host
-application using the [0.2.0 schema upgrade](CHANGELOG.md#upgrade-the-confirmations-table-from-011). Run it before
-deploying 0.2.0 or later. The upgrade clears existing confirmations, so users may be asked to
-confirm their password again.
+For an existing installation, check the columns in your confirmations table before deploying 0.7.0.
 
-If you are upgrading from 0.6.0 or earlier, also add the
-[0.6.0 schema upgrade](CHANGELOG.md#upgrade-the-confirmations-table-from-060), which renames the
-`action` column to `operation`. Without it, every confirmation fails with a missing-column error.
+- If the table has no `expires_at` column, apply the [0.2.0 schema upgrade](CHANGELOG.md#upgrade-the-confirmations-table-from-011) first.
+  This upgrade clears existing confirmations, so users may be asked to confirm their password again.
+- If the table has an `action` column, apply the [0.7.0 schema upgrade](CHANGELOG.md#upgrade-the-confirmations-table-from-060)
+  to rename it to `operation`. This is the only schema upgrade needed from 0.6.0.
 
 ## What the configure hook changes
 
