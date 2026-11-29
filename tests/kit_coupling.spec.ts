@@ -20,7 +20,7 @@ const KIT_READS = {
   users: ['id', 'password'],
   account_sessions: ['id', 'user_id', 'handle_hash'],
 }
-const SUPPORTED_KIT = '0.8.0'
+const SUPPORTED_KIT = '0.11.0'
 
 let fixture: Fixture
 
@@ -45,11 +45,7 @@ test.group('Account Kit coupling canary', (group) => {
       SUPPORTED_KIT,
       `KIT COUPLING: installed Account Kit ${manifest.version}, verified ${SUPPORTED_KIT}. Re-run this canary and the revocation suite before changing the pin.`
     )
-    assert.equal(
-      peer,
-      `^${SUPPORTED_KIT}`,
-      'KIT COUPLING: peer range and verified Kit version differ'
-    )
+    assert.equal(peer, SUPPORTED_KIT, 'KIT COUPLING: peer pin and verified Kit version differ')
   })
 
   test('the Kit tables still have every column the package reads', async ({ assert }) => {

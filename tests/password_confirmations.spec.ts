@@ -31,7 +31,7 @@ async function signInTestUser() {
   return { email, input: await fixture.login(email, PW) }
 }
 
-test.group('PasswordConfirmations lifecycle on Account Kit 0.8.0', (group) => {
+test.group('PasswordConfirmations lifecycle on Account Kit 0.11.0', (group) => {
   group.setup(async () => {
     fixture = await bootFixture()
     return () => fixture.close()
@@ -417,7 +417,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.8.0', (group) => {
       ...request,
       password: PW,
     })
-    await fixture.kit.authentication.logout(makeSessionGuard(), undefined, input)
+    await fixture.kit.authentication.revokeCredential(makeSessionGuard(), undefined, input)
     assert.equal(
       await readCallResult(
         confirmations.withConfirmation(input, { ...request, confirmationId }, async () => {})
@@ -841,7 +841,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.8.0', (group) => {
     const a = await fixture.login(email, PW)
     const [newest] = await fixture.db.from('account_sessions').max('id as id')
     const top = Number(newest.id)
-    await fixture.kit.authentication.logout(makeSessionGuard(), undefined, a)
+    await fixture.kit.authentication.revokeCredential(makeSessionGuard(), undefined, a)
     const b = await fixture.login(email, PW)
     const id = await fixture.kit.authentication.withCurrent(b, async ({ signInId }) => signInId!)
     assert.isAbove(id, top)

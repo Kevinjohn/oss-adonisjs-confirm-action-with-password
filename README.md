@@ -13,7 +13,7 @@ protected change. It proves recent password confirmation, not permission to acce
 
 ## Install
 
-Install and configure [Account Kit 0.8.0](https://github.com/Kevinjohn/oss-adonisjs-account-kit/releases/tag/v0.8.0)
+Install and configure [Account Kit 0.11.0](https://github.com/Kevinjohn/oss-adonisjs-account-kit/releases/tag/v0.11.0)
 first, with session authentication and `sessionManagement` enabled. Install `@adonisjs/assembler` 8.x as a
 host development dependency.
 
@@ -22,13 +22,11 @@ would install the package and run its configure hook. This package is distribute
 release archive, so install the archive and run the hook in two steps.
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.6.0/kevinjohn-adonisjs-confirm-action-with-password-0.6.0.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.7.0/kevinjohn-adonisjs-confirm-action-with-password-0.7.0.tgz
 node ace configure @kevinjohn/adonisjs-confirm-action-with-password   # --users-table, --user-id-type as for Account Kit
 ```
 
-Run `node ace migration:run` after both packages have been configured. Usage below describes the
-upcoming API. For the installed archive, see the
-[0.6.0 README](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.6.0/README.md).
+Run `node ace migration:run` after both packages have been configured.
 
 If the original confirmations-table migration has already run, add a new migration in your host
 application using the [0.2.0 schema upgrade](CHANGELOG.md#upgrade-the-confirmations-table-from-011). Run it before
@@ -101,7 +99,7 @@ validate the inputs and fill in defaults.
 
 ## User stories
 
-See the [user story catalogue](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.6.0/user-stories/README.md) for the source-reviewed capabilities and boundaries.
+See the [user story catalogue](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.7.0/user-stories/README.md) for the source-reviewed capabilities and boundaries.
 
 ## Usage
 
@@ -388,19 +386,19 @@ confirm again, and the orphan expires on its own. Every other error rolled back.
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | AdonisJS      | 7.x                                                                                                                                  |
 | Node.js       | 24 or later                                                                                                                          |
-| Account Kit   | `^0.8.0` (verified on `0.8.0`, see below)                                                                                            |
+| Account Kit   | `0.11.0`                                                                                                                             |
 | Sign-in       | Account Kit `authentication.strategy: 'session'` with `sessionManagement` enabled; access tokens give no sign-in row and are refused |
 | Session store | server-side (memory in tests, database or Redis); the cookie store keeps a copied session alive after sign-out                       |
 | Assembler     | `@adonisjs/assembler` 8.x in the host's development dependencies for the configure codemods                                          |
 | Limiter store | shared (database or Redis) when the app runs more than one process; the memory store counts per process                              |
 | Database      | SQLite (tested). PostgreSQL is expected to work but is untested                                                                      |
 
-The supported Account Kit dependency is the published `0.8.0` archive. Compatibility with
+The supported Account Kit dependency is the published `0.11.0` archive. Compatibility with
 Account Kit’s unreleased branch has not been established.
 
 ## What ends a confirmation
 
-Every Account Kit 0.8.0 path below is tested to kill an outstanding confirmation, and a spend already in
+Every Account Kit 0.11.0 path below is tested to kill an outstanding confirmation, and a spend already in
 progress commits before the revocation acquires its connection in the single-connection SQLite fixture:
 password change (keeping or ending this sign-in), password reset, sign-out, `sessions.revoke`,
 `revokeOthers`, `revokeAll`, `changeRestriction`, a completed email change, account deletion,
@@ -410,7 +408,7 @@ sign-ins through the same Kit code path as a password change.
 
 Signing out and signing in again end confirmations because the Kit deletes the sign-in row, and it only
 does that when the guard gives it the row to delete. Account Kit's managed routes do. A custom
-session guard must pass the current `CurrentAccountInput` to `authentication.logout`, and supply
+session guard must pass the current `CurrentAccountInput` to `authentication.revokeCredential`, and supply
 the previous session handle when a new sign-in replaces an existing one. Without those the old
 sign-in row survives, and so do its confirmations until they expire or the credential revision
 changes.
