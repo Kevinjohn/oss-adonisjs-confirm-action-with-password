@@ -28,7 +28,7 @@ interface Account {
 }
 
 /**
- * Every Account Kit 0.8.0 path that ends a sign-in or changes credentials or account state. Each
+ * Every Account Kit 0.11.0 path that ends a sign-in or changes credentials or account state. Each
  * returns the inputs a client could still present afterwards (kept sessions get their new revision).
  */
 const paths: Record<string, (account: Account) => Promise<CurrentAccountInput[]>> = {
@@ -57,7 +57,7 @@ const paths: Record<string, (account: Account) => Promise<CurrentAccountInput[]>
     return [input]
   },
   'logout': async ({ input }) => {
-    await fixture.kit.authentication.logout(makeSessionGuard(), undefined, input)
+    await fixture.kit.authentication.revokeCredential(makeSessionGuard(), undefined, input)
     return [input]
   },
   'sessions.revoke of this sign-in from another device': async ({ input, other }) => {

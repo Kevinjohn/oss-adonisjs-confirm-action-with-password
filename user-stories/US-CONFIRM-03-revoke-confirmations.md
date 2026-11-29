@@ -31,7 +31,7 @@ flowchart TD
 
 ## Code flow
 
-Scope: confirm refusal through the [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/42e6c06929baaa01f0c4810e2b9afae2e9953d7d/src/authentication.ts#L303-L317) or the package spend condition. The [Account Kit lifecycle contract](../README.md#what-ends-a-confirmation) and linked tests identify the invalidation triggers.
+Scope: confirm refusal through the [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/49661fa8f6b8d6d9906896ee2e952f8cb606ddde/src/authentication.ts#L327-L340) or the package spend condition. The [Account Kit lifecycle contract](../README.md#what-ends-a-confirmation) and linked tests identify the invalidation triggers.
 
 ```mermaid
 flowchart TD

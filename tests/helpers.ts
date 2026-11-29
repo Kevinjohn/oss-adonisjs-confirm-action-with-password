@@ -80,6 +80,10 @@ export async function prepareConfiguredAppRoot(hostProfile = false, scratchRoot?
   await mkdir(join(root, 'database/migrations'), { recursive: true })
   await mkdir(join(root, 'start'))
   await writeFile(
+    join(root, 'start/kernel.ts'),
+    `import server from '@adonisjs/core/services/server'\nserver.use([() => import('@adonisjs/core/bodyparser_middleware')])\n`
+  )
+  await writeFile(
     join(root, 'start/env.ts'),
     `import { Env } from '@adonisjs/core/env'\nexport default await Env.create(new URL('../', import.meta.url), {})\n`
   )
@@ -173,7 +177,7 @@ export interface Fixture {
   close(): Promise<void>
 }
 
-/** Boots a real AdonisJS app with Lucid, the limiter, Account Kit 0.8.0 and this package. */
+/** Boots a real AdonisJS app with Lucid, the limiter, Account Kit 0.11.0 and this package. */
 export async function bootFixture(
   options: {
     strategy?: 'session' | 'access_tokens'

@@ -105,6 +105,7 @@ test('the documented upgrade renames action to operation after the 0.6.0 create 
     const { app, db, root } = fixture
     const hasColumn = (name: string) =>
       db.connection().schema.hasColumn('password_confirmations', name)
+    assert.isTrue(await hasColumn('expires_at'))
     assert.isTrue(await hasColumn('action'))
     assert.isFalse(await hasColumn('operation'))
 
