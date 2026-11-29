@@ -84,6 +84,7 @@ for (const compiler of ['5.9.3', '6.0.3']) {
           'host.ts',
           'adonisrc.ts',
           'start/env.ts',
+          'start/kernel.ts',
           'config/password_confirmations.ts',
           'database/migrations/**/*.ts',
         ],
