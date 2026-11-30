@@ -2,14 +2,16 @@
 
 ## Unreleased
 
-- **Breaking:** Require a confirmation authorisation policy by default. Keep an existing
+- **Breaking:** Require a confirmation authorisation policy by default. Keep one existing
   `authorize` callback or provider registration. If the application owns all access checks,
-  add `authorization: 'password-only'` to explicitly retain password-only confirmations.
-- Use one frozen canonical request per operation for proof binding and host authorisation.
-  `withConfirmation` passes that request as the protected callback's second argument.
-- Generate confirmation IDs with 128 bits of randomness in the existing 36-character
-  hex-and-hyphen layout. Treat IDs as opaque strings. Existing IDs and the database schema
-  remain compatible.
+  select `authorization: 'password-only'` and remove any configured or registered policy.
+- Proof binding and host authorisation use one deeply frozen canonical request per operation.
+  Use the second argument to the protected `withConfirmation` callback as the source for the
+  protected write.
+- Confirmation IDs contain 128 random bits in the existing 36-character hex-and-hyphen layout.
+  Treat IDs as opaque strings without UUID version or variant requirements. Outstanding UUID
+  proofs remain usable until expiry subject to the existing spend checks. No schema migration
+  is required for this change.
 
 ## 0.8.0 - 2026-11-30
 

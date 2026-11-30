@@ -12,9 +12,9 @@ As a signed-in account holder, I want to confirm my password for a named sensiti
 ## Acceptance criteria
 
 - The host supplies the operation name (`operation`) and resource key (`scope`) as strings of 1–255 characters, a required intent made only of plain JSON values (finite numbers and safe integers; hashed inside an `{action, scope, intent}` wrapper, so it may nest at most 31 container levels around a value, and a value at depth 33 or deeper is refused), and the password string. These are API inputs, not package-rendered form fields.
-- In the default required mode, the [host authorisation callback](US-CONFIRM-09-register-authorization.md) runs before password verification and again before issue. Only literal `true` permits issuance. The callback receives the Kit context and the same frozen canonical request used to bind the proof.
+- In the default required mode, the [host authorisation callback](US-CONFIRM-09-register-authorization.md) runs before password verification and again before issue. Only literal `true` permits issuance. Both policy calls receive the Kit context and the same deeply frozen canonical `{ operation, scope, intent }` snapshot used to bind the proof. In explicitly configured `'password-only'` mode, the host handles operation authorisation.
 - If Account Kit reports `E_ACCOUNT_KIT_POST_COMMIT` while taking the stage-one snapshot, issuance stops before verification. If issuance committed and then reports this error, the host has no ID to return. Ask for a fresh confirmation and let the orphan expire. [README errors](../README.md#errors)
-- A correct password returns `confirmationId` and `expiresAt`; malformed/wrong password, stale verification, missing sign-in registry, refusal or exhausted throttle returns an error and issues nothing.
+- A correct password returns `confirmationId` and `expiresAt`. The ID is opaque, generated from 128 random bits encoded as 36 hexadecimal-and-hyphen characters. The layout carries no UUID version or variant guarantee. A malformed or wrong password, stale verification, missing sign-in registry, refusal or exhausted throttle returns an error and issues nothing.
 - Default failed-attempt budget is 5 per account per minute, then a 20-minute block; `throttle: false` requires host throttling reserved before hash verification.
 
 - The service snapshots the current account input before either Kit transaction. A passwordless account, missing hash or non-string password follows the wrong-password path. The verifier runs outside the transaction. A successful check starts the window before limiter cleanup, then the service reacquires the same account, checks permission again and persists the deadline. The returned `expiresAt` is epoch milliseconds.
@@ -24,7 +24,7 @@ As a signed-in account holder, I want to confirm my password for a named sensiti
 
 ```mermaid
 flowchart TD
-    A["Host receives a password-confirmation request for an operation"] --> B["Host validates account-holder input"]
+    A["Host receives a password-confirmation request for an operation"] --> B["Host validates account-holder input and applies host permission checks in password-only mode"]
     B --> C{"Input and host origin check pass?"}
     C -->|No| D["Host rejects request; no service call"]
     C -->|Yes| E["Host calls confirmPassword"]
@@ -39,9 +39,9 @@ Scope: package service path; HTTP request validation, origin checks and response
 
 ```mermaid
 flowchart TD
-    A["confirmPassword(input, request); snapshotCurrentAccount"] --> B{"buildConfirmationBinding accepts request?"}
-    B -->|No| X["Binding or account/permission failure; no proof"]
-    B -->|Yes| C{"withCurrent stage 1 accepts current account, registered sign-in and authorize?"}
+    A["confirmPassword(input, request); snapshotCurrentAccount"] --> B{"buildConfirmationBinding validates, freezes canonical request and hashes it"}
+    B -->|Invalid| X["Binding or account/permission failure; no proof"]
+    B -->|Valid| C{"withCurrent accepts account and sign-in; configured authorize allows frozen request?"}
     C -->|No| X
     C -->|Yes| S["Read password hash if account has password"]
     S --> S1{"Snapshot transaction outcome?"}
@@ -56,11 +56,11 @@ flowchart TD
     F -->|Wrong, non-string or no hash| G["Record completed failure if throttled; deny; no row"]
     F -->|Verifier throws| V["Refund reservation if throttled; rethrow (AggregateError if refund fails)"]
     F -->|Correct| W["Read verifiedAt; clear attempt, failure and block keys if throttled"]
-    W --> H{"withCurrent stage 2 accepts same account, current sign-in and authorize?"}
+    W --> H{"Stage 2 accepts same account and current sign-in; configured authorize allows same request?"}
     H -->|No| X
     H -->|Yes| I{"issuedAt before verifiedAt + windowMs?"}
     I -->|No| J["E_PASSWORD_CONFIRMATION_STALE; no row issued"]
-    I -->|Yes| K["Read live revision; delete spent/expired rows for account_session_id; insert and return id/expiry from callback"]
+    I -->|Yes| K["Read live revision; delete spent/expired rows for account_session_id; generateConfirmationId and insert proof and expiry"]
     K --> Q{"Account Kit transaction outcome?"}
     Q -->|Pre-commit failure| X
     Q -->|Committed with follow-up error| O["Propagate Kit error; issued proof expires without delivered ID"]

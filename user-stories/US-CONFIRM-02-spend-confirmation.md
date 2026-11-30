@@ -3,7 +3,7 @@
 As a signed-in account holder, I want the application to spend my confirmation with the exact operation it is bound to so that the proof cannot be reused or spent with a different change.
 
 **Status:** Current, through the same Account Kit `withCurrent` transaction.
-**Access:** A server-side session store is required (see [US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md)). The confirmation must belong to the current account and sign-in and match `operation`, `scope`, canonical intent hash, live credential revision, and expiry. If configured, the [host authorisation callback](US-CONFIRM-09-register-authorization.md) runs again. The host owns resource access.
+**Access:** A server-side session store is required (see [US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md)). The confirmation must belong to the current account and sign-in and match `operation`, `scope`, canonical intent hash, live credential revision, and expiry. The required [host authorisation callback](US-CONFIRM-09-register-authorization.md) runs during spend. The host handles resource access separately in explicit `'password-only'` mode.
 **Entry:** Host protected operation calls `withConfirmation(input, request, run)`, or calls `consume(context, request)` inside its own `withCurrent` callback.
 **Documentation:** [README use](../README.md#usage)
 **Source:** [`withConfirmation` and `consume`](../src/password_confirmations.ts)
@@ -11,8 +11,8 @@ As a signed-in account holder, I want the application to spend my confirmation w
 
 ## Acceptance criteria
 
-- The host sends a non-empty confirmation ID and the same 1–255 character `operation`/`scope` strings plus the required canonicalisable JSON intent. There is no package form or route.
-- A matching live confirmation is marked consumed before `run`. The mark and host change share the Kit transaction. The policy and `run` receive the same frozen canonical request that binds the spend. A `run` that returns normally commits the spend even if its own update affects no rows.
+- The host sends a non-empty confirmation ID and the same 1–255 character `operation`/`scope` strings plus the required canonicalisable JSON intent. The ID is opaque. An outstanding legacy UUID proof can still be spent if it satisfies the same checks. The host owns the form and route.
+- A matching live confirmation is marked consumed before `run`. The mark and host change share the Kit transaction. In `withConfirmation`, `run(context, confirmed)` receives the same deeply frozen canonical `{ operation, scope, intent }` used for binding and passed to the configured policy. Use `confirmed` as the source for the protected write. A direct `consume` snapshots and validates its own request and returns no snapshot. A `run` that returns normally commits the spend even if its own update affects no rows.
 - A missing, expired, consumed, mismatched or revoked confirmation is rejected; rollback of `run` also rolls back the spend. A request that fails binding (invalid `operation`, `scope` or `intent`, 400), has no registered sign-in, or fails host authorisation is refused before any row is updated.
 
 - If Kit reports `E_ACCOUNT_KIT_POST_COMMIT` with `committed === true`, the spend and transaction writes are already stored. The host checks the stored outcome before deciding how to respond. [README errors](../README.md#errors)
@@ -27,7 +27,7 @@ flowchart TD
     B -->|Yes| B2["Enter Account Kit current transaction"]
     B2 --> C{"Confirmation accepted?"}
     C -->|No| D["Host returns mapped refusal; change does not run"]
-    C -->|Yes| E["Sensitive change runs"]
+    C -->|Yes| E["Host applies the sensitive change using the confirmed request"]
     E --> F{"Transaction commits?"}
     F -->|No| G["Change and spend roll back"]
     F -->|Yes| H["Transaction commits; confirmation cannot be reused, even if host write was a no-op"]
@@ -40,20 +40,23 @@ Scope: package service path; HTTP request validation, origin checks and response
 
 ```mermaid
 flowchart TD
-    A["withConfirmation(input, request, run)"] --> S{"Snapshot canonical request at entry"}
+    A["withConfirmation(input, request, run)"] --> S{"buildConfirmationBinding validates, freezes and hashes before Kit transaction"}
     S -->|Valid request| B{"authentication.withCurrent accepts snapshotted input?"}
     S -->|Invalid request| C2
     B -->|No| X["Kit refusal before consume"]
-    B -->|Yes| C{"consume: sign-in registered, request binds, authorize allows?"}
-    A2["Caller already inside withCurrent calls consume(context, request)"] --> C
-    C -->|No| C2["E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED, E_PASSWORD_CONFIRMATION_INVALID_REQUEST (400) or E_PASSWORD_CONFIRMATION_FORBIDDEN; no update"]
+    B -->|Yes| C{"#consume: sign-in registered and configured authorize allows canonical request?"}
+    A2["Caller already inside withCurrent calls consume(context, request)"] --> A3["buildConfirmationBinding validates, freezes and hashes in caller transaction"]
+    A3 -->|Valid request| C
+    A3 -->|Invalid request| C2
+    C2["E_PASSWORD_CONFIRMATION_INVALID_REQUEST (400); no update"]
+    C -->|No| C4["E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED or E_PASSWORD_CONFIRMATION_FORBIDDEN; no update"]
     C -->|Yes| C3{"Non-empty string ID?"}
     C3 -->|No| E
     C3 -->|Yes| U["Read time and live credential revision; conditional update"]
     U --> D{"exact row update count is 1?"}
     D -->|No| E["E_PASSWORD_CONFIRMATION_REQUIRED"]
     D -->|Yes| R{"Entry path?"}
-    R -->|withConfirmation| F["run(context, canonical request) in same trx"]
+    R -->|withConfirmation| F["run(context, confirmed) receives same frozen request in trx"]
     R -->|consume| Y["Return to caller's callback; caller owns remaining writes"]
     Y --> G
     F --> G{"Kit transaction outcome, including a normally returned no-op?"}
@@ -62,4 +65,4 @@ flowchart TD
     G -->|Committed with follow-up error| K["Propagate Kit error; spend and protected writes remain stored"]
 ```
 
-**Code references:** [Methods](../src/password_confirmations.ts), [transaction context types](../src/types.ts)
+**Code references:** [Methods](../src/password_confirmations.ts), [canonical binding](../src/intent_hash.ts), [transaction context types](../src/types.ts)
