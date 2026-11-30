@@ -25,7 +25,6 @@ test.group('provider and service', () => {
       assert.equal(fromContainer.windowMs, 5 * 60_000)
       const { default: service } = await import('../services/main.js')
       assert.strictEqual(service, fromContainer)
-      // Nothing configured and nothing registered: authorize still allows, as before.
       await fixture.createUser('provider@x.test', 'pw-one-Original-7')
       const input = await fixture.login('provider@x.test', 'pw-one-Original-7')
       const request = { operation: 'a', scope: 's', intent: {}, password: 'pw-one-Original-7' }
@@ -62,7 +61,10 @@ test.group('provider and service', () => {
   })
 
   test('throttling without the limiter provider is a configuration error', async ({ assert }) => {
-    await assert.rejects(registerWithout(defineConfig()), /throttle needs @adonisjs\/limiter/)
+    await assert.rejects(
+      registerWithout(defineConfig({ authorization: 'password-only' })),
+      /throttle needs @adonisjs\/limiter/
+    )
   })
 
   test('throttling without a limiter is a configuration error', async ({ assert }) => {
@@ -71,10 +73,23 @@ test.group('provider and service', () => {
         new PasswordConfirmations({
           kit: {} as never,
           db: {} as never,
-          config: defineConfig(),
+          config: defineConfig({ authorization: 'password-only' }),
           verifyPassword: async () => true,
         }),
       /throttle needs @adonisjs\/limiter/
+    )
+  })
+
+  test('direct construction requires an authorization policy by default', ({ assert }) => {
+    assert.throws(
+      () =>
+        new PasswordConfirmations({
+          kit: {} as never,
+          db: {} as never,
+          config: defineConfig({ throttle: false }),
+          verifyPassword: async () => true,
+        }),
+      /register or configure authorize/
     )
   })
 
@@ -90,7 +105,7 @@ test.group('provider and service', () => {
     const confirmations = new PasswordConfirmations({
       kit: kit as never,
       db: {} as never,
-      config: defineConfig({ throttle: false }),
+      config: defineConfig({ authorization: 'password-only', throttle: false }),
       verifyPassword: async () => true,
     })
     const request = { operation: 'a', scope: 's', intent: {} }

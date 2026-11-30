@@ -12,7 +12,7 @@ As a signed-in account holder, I want the application to spend my confirmation w
 ## Acceptance criteria
 
 - The host sends a non-empty confirmation ID and the same 1–255 character `operation`/`scope` strings plus the required canonicalisable JSON intent. There is no package form or route.
-- A matching live confirmation is marked consumed before `run`; the mark and host change share the Kit transaction. A `run` that returns normally commits the spend even if its own update affects no rows.
+- A matching live confirmation is marked consumed before `run`. The mark and host change share the Kit transaction. The policy and `run` receive the same frozen canonical request that binds the spend. A `run` that returns normally commits the spend even if its own update affects no rows.
 - A missing, expired, consumed, mismatched or revoked confirmation is rejected; rollback of `run` also rolls back the spend. A request that fails binding (invalid `operation`, `scope` or `intent`, 400), has no registered sign-in, or fails host authorisation is refused before any row is updated.
 
 - If Kit reports `E_ACCOUNT_KIT_POST_COMMIT` with `committed === true`, the spend and transaction writes are already stored. The host checks the stored outcome before deciding how to respond. [README errors](../README.md#errors)
@@ -40,7 +40,9 @@ Scope: package service path; HTTP request validation, origin checks and response
 
 ```mermaid
 flowchart TD
-    A["withConfirmation(input, request, run)"] --> B{"authentication.withCurrent accepts snapshotted input?"}
+    A["withConfirmation(input, request, run)"] --> S{"Snapshot canonical request at entry"}
+    S -->|Valid request| B{"authentication.withCurrent accepts snapshotted input?"}
+    S -->|Invalid request| C2
     B -->|No| X["Kit refusal before consume"]
     B -->|Yes| C{"consume: sign-in registered, request binds, authorize allows?"}
     A2["Caller already inside withCurrent calls consume(context, request)"] --> C
@@ -51,7 +53,7 @@ flowchart TD
     U --> D{"exact row update count is 1?"}
     D -->|No| E["E_PASSWORD_CONFIRMATION_REQUIRED"]
     D -->|Yes| R{"Entry path?"}
-    R -->|withConfirmation| F["run(context) in same trx"]
+    R -->|withConfirmation| F["run(context, canonical request) in same trx"]
     R -->|consume| Y["Return to caller's callback; caller owns remaining writes"]
     Y --> G
     F --> G{"Kit transaction outcome, including a normally returned no-op?"}

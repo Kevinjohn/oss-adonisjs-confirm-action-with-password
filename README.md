@@ -45,7 +45,8 @@ node ace migration:run
 ```
 
 Run `configure` after Account Kit's so the `password_confirmations` migration sorts after
-`account_sessions`. Upgrading from an older pre-release? Check the schema upgrade notes in
+`account_sessions`. Configure the [authorisation mode](#authorisation) before resolving the
+service. Upgrading from an older pre-release? Check the schema upgrade notes in
 [CHANGELOG.md](CHANGELOG.md).
 
 <a id="usage"></a>
@@ -70,14 +71,15 @@ const { confirmationId, expiresAt } = await passwordConfirmations.confirmPasswor
 await passwordConfirmations.withConfirmation(
   input,
   { confirmationId, operation: 'transfer-ownership', scope: companyId, intent: { toUserId } },
-  async ({ account, trx }) => {
+  async ({ account, trx }, confirmed) => {
+    const { toUserId: confirmedUserId } = confirmed.intent as { toUserId: string }
     const owned = await trx
       .from('companies')
-      .where({ id: companyId, owner_id: account.id })
+      .where({ id: confirmed.scope, owner_id: account.id })
       .forUpdate()
       .first()
     if (!owned) throw new errors.E_PASSWORD_CONFIRMATION_FORBIDDEN()
-    await trx.from('companies').where('id', companyId).update({ owner_id: toUserId })
+    await trx.from('companies').where('id', confirmed.scope).update({ owner_id: confirmedUserId })
   }
 )
 ```
@@ -113,7 +115,8 @@ validate options and fill in defaults.
 | `table`, `usersTable` | `password_confirmations` and `users`. Keep them aligned with the migration.                                                                                                                                            |
 | `readPasswordHash`    | Reads `usersTable.password` through the Account Kit transaction.                                                                                                                                                       |
 | `verifyPassword`      | Uses the app's hash service. Supply the comparison used by your adapter if it differs.                                                                                                                                 |
-| `authorize`           | Allows by default. Supply a callback to check the requested operation and resource.                                                                                                                                    |
+| `authorization`       | Defaults to `'required'`. Choose `'password-only'` when the host handles access checks separately.                                                                                                                     |
+| `authorize`           | In required mode, supply the operation policy here or register it from a host provider.                                                                                                                                |
 | `throttle`            | Five wrong checks per account per minute, then a 20-minute block. Set `requests`, `duration` and `blockDuration` to tune it. With `false`, the host must reserve attempts before hashing using a shared limiter store. |
 
 The confirmation stores an expiry when issued, so changing `window` applies to new confirmations.
@@ -136,6 +139,7 @@ import { defineConfig } from '@kevinjohn/adonisjs-confirm-action-with-password'
 import { verifyHash } from '#services/password_hashes'
 
 export default defineConfig({
+  authorization: 'password-only',
   readPasswordHash: async (userId, trx) => {
     const credentials = await trx
       .from('credentials')
@@ -157,9 +161,20 @@ The packaged migration references `account_sessions.id` with `ON DELETE CASCADE`
 
 Supply `authorize` in the config or register it from a provider. Only literal `true` permits an
 operation when a callback is supplied. The callback runs during the password snapshot, again when
-issuing the confirmation, and when spending it. Check the resource in `authorize`, in the
-protected callback, or in both. A protected callback that returns normally commits the spend
-even if its update changed no rows.
+issuing the confirmation, and when spending it. The service fails to resolve when a required
+policy is missing. A protected callback that returns normally commits the spend even if its
+update changed no rows.
+
+Existing applications that already configure or register a policy can keep their configuration.
+If you previously relied on the implicit password-only behaviour, explicitly select it and
+enforce access checks in the application, including in the protected transaction.
+
+```ts
+// config/password_confirmations.ts
+import { defineConfig } from '@kevinjohn/adonisjs-confirm-action-with-password'
+
+export default defineConfig({ authorization: 'password-only' })
+```
 
 Keep `authorize`, `readPasswordHash` and the protected callback on the supplied `trx`. SQLite
 may retry these callbacks, so send mail or make HTTP calls outside them. To call `consume`
@@ -169,9 +184,11 @@ keep the protected write on that context's transaction.
 #### Registering callbacks from a provider
 
 To load `authorize` on first use, leave it unset in the generated config and register a loader in
-a host provider's `boot()`. The loader runs once when the confirmation service first resolves.
+a host provider's `boot()`. The loader runs once when the confirmation service first resolves
+and must return an authorisation callback.
 Add the host provider to `adonisrc.ts` before any provider whose `boot()` resolves the service.
-Setting `authorize` in both places throws a `RuntimeException` on service resolution.
+Setting `authorize` in both places throws a `RuntimeException` on service resolution. Password-only
+mode also rejects a configured or registered policy.
 
 ```ts
 // providers/package_callbacks_provider.ts
@@ -193,11 +210,16 @@ export default class PackageCallbacksProvider {
 
 ### What the intent binds
 
-The service hashes canonical JSON from `operation`, `scope` and `intent`. Validate and normalise
-the input before each call, and keep it read-only in your callbacks. Plain objects bind their own
-enumerable string keys, arrays bind their elements, and `-0` and `0` bind the same. Use a string
-when the sign matters. Bind small values such as IDs, amounts or the digest of a bulk operation.
-Hashing is synchronous and a spend checks the hash in the Account Kit transaction.
+The service validates and snapshots `operation`, `scope` and the canonical JSON projection of
+`intent` at each call. Plain objects contribute their own enumerable string keys, arrays
+contribute their elements, and `-0` becomes `0`. Use a string when the sign matters. Bind small
+values such as IDs, amounts or the digest of a bulk operation. The service hashes the projection
+and passes the same frozen request to the policy and to the protected `withConfirmation`
+callback. Use that callback's second argument for the values your transaction acts on.
+
+Treat confirmation IDs as opaque strings. New IDs retain the 36-character hex-and-hyphen layout
+and use every bit for randomness. Pass them through as strings without UUID version or variant
+validation. Previously issued IDs remain spendable within their existing window and binding.
 
 ## Errors
 

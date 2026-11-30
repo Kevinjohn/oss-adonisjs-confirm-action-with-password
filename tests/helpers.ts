@@ -264,7 +264,7 @@ export async function bootFixture(
           ...(tokens ? {} : { sessionManagement: {} }),
           minRequestMs: 0,
         }),
-        password_confirmations: defineConfig(),
+        password_confirmations: defineConfig({ authorization: 'password-only' }),
       },
     })
     .create(pathToFileURL(`${root}/`), { importer: importFixtureModule })
@@ -293,7 +293,10 @@ export async function bootFixture(
         kit,
         db,
         limiter,
-        config: defineConfig(config),
+        config: defineConfig({
+          authorization: config.authorize ? 'required' : 'password-only',
+          ...config,
+        }),
         verifyPassword: (hashed, password) => hash.verify(hashed, password),
         now: () => clock.now,
       }),

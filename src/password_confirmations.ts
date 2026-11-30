@@ -7,7 +7,7 @@
  * file that was distributed with this source code.
  */
 
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { RuntimeException } from '@adonisjs/core/exceptions'
 import type { Database } from '@adonisjs/lucid/database'
 import { errors as limiterErrors } from '@adonisjs/limiter'
@@ -23,6 +23,7 @@ import {
   E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED,
 } from './errors.ts'
 import type {
+  AuthorizeConfirmation,
   IssuedConfirmation,
   KitContext,
   ConfirmationRequest,
@@ -45,6 +46,18 @@ function extractAffectedRowCount(result: unknown) {
   return Array.isArray(result) ? Number(result[0]) : Number(result)
 }
 
+function generateConfirmationId() {
+  const hex = randomBytes(16).toString('hex')
+  // Preserve the released layout without reserving any version or variant bits.
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join('-')
+}
+
 /**
  * Ask for the password again before a sensitive operation, built on Account Kit's public
  * `authentication.withCurrent`. Issuance reads and writes under the account lock in two Kit
@@ -64,14 +77,28 @@ export class PasswordConfirmations {
   readonly #accountKit: PasswordConfirmationsDependencies['kit']
   readonly #db: Database
   readonly #config: ResolvedPasswordConfirmationsConfig
+  readonly #authorize?: AuthorizeConfirmation
   readonly #verifyPassword: PasswordConfirmationsDependencies['verifyPassword']
   readonly #readNow: () => number
   readonly #throttle?: Limiter
 
   constructor(dependencies: PasswordConfirmationsDependencies) {
+    const { authorization, authorize } = dependencies.config
+    if (authorization === 'password-only' && authorize !== undefined) {
+      throw new RuntimeException(
+        "Invalid config/password_confirmations.ts: authorize cannot be set with authorization: 'password-only'"
+      )
+    }
+    if (authorization !== 'password-only' && typeof authorize !== 'function') {
+      throw new RuntimeException(
+        "Invalid config/password_confirmations.ts: register or configure authorize, or explicitly set authorization: 'password-only'"
+      )
+    }
+
     this.#accountKit = dependencies.kit
     this.#db = dependencies.db
     this.#config = dependencies.config
+    this.#authorize = authorize
     this.#verifyPassword = dependencies.config.verifyPassword ?? dependencies.verifyPassword
     this.#readNow = dependencies.now ?? Date.now
     const throttle = dependencies.config.throttle
@@ -96,11 +123,8 @@ export class PasswordConfirmations {
     return this.#config.windowMs
   }
 
-  async #assertConfirmationAllowed(context: KitContext, request: ConfirmationRequest) {
-    // Host authorisation sees only what the confirmation binds: never the password or confirmation id.
-    const { operation, scope, intent } = request
-    const authorize = this.#config.authorize ?? (async () => true)
-    if ((await authorize(context, { operation, scope, intent })) !== true) {
+  async #assertConfirmationAllowed(context: KitContext, request: Readonly<ConfirmationRequest>) {
+    if (this.#authorize && (await this.#authorize(context, request)) !== true) {
       throw new E_PASSWORD_CONFIRMATION_FORBIDDEN()
     }
   }
@@ -194,12 +218,14 @@ export class PasswordConfirmations {
     // The Kit reads these fields on every call. A host that refreshes its credential object in
     // place must not move stage two onto another sign-in than the one whose hash was checked.
     const current = snapshotCurrentAccount(input)
-    const binding = buildConfirmationBinding(request)
+    const { operation, scope, intent } = request
+    const binding = buildConfirmationBinding({ operation, scope, intent })
+    const password = request.password
     const issuanceSnapshot = await this.#accountKit.authentication.withCurrent(
       current,
       async (context) => {
         this.#requireSignInId(context)
-        await this.#assertConfirmationAllowed(context, request)
+        await this.#assertConfirmationAllowed(context, binding.request)
         return {
           userId: context.account.id,
           // An account the Kit reports as passwordless cannot confirm with one, whatever is stored:
@@ -217,9 +243,9 @@ export class PasswordConfirmations {
     let isPasswordCorrect: boolean
     try {
       isPasswordCorrect =
-        typeof request.password === 'string' &&
+        typeof password === 'string' &&
         issuanceSnapshot.hash !== null &&
-        (await this.#verifyPassword(issuanceSnapshot.hash, request.password))
+        (await this.#verifyPassword(issuanceSnapshot.hash, password))
     } catch (error) {
       // An infrastructure fault is not a wrong guess: give the attempt back. If the refund fails
       // too, report both; whether the attempt is still charged is then unknown.
@@ -254,7 +280,7 @@ export class PasswordConfirmations {
       if (context.account.id !== issuanceSnapshot.userId)
         throw new E_PASSWORD_CONFIRMATION_REQUIRED()
       const signInId = this.#requireSignInId(context)
-      await this.#assertConfirmationAllowed(context, request)
+      await this.#assertConfirmationAllowed(context, binding.request)
       const issuedAt = this.#readNow()
       // The deadline is stored, so a later change to `window` cannot move it for this confirmation.
       const expiresAt = verifiedAt + this.#config.windowMs
@@ -268,14 +294,14 @@ export class PasswordConfirmations {
           query.where('expires_at', '<=', issuedAt).orWhereNotNull('consumed_at')
         })
         .delete()
-      const confirmationId = randomUUID()
+      const confirmationId = generateConfirmationId()
       await context.trx.table(this.#config.table).insert({
         id: confirmationId,
         user_id: context.account.id,
         account_session_id: signInId,
         credential_revision: revision,
-        operation: binding.operation,
-        scope: binding.scope,
+        operation: binding.request.operation,
+        scope: binding.request.scope,
         intent_hash: binding.intentHash,
         verified_at: verifiedAt,
         issued_at: issuedAt,
@@ -306,10 +332,20 @@ export class PasswordConfirmations {
    * ```
    */
   async consume(context: KitContext, request: ConsumeRequest) {
+    const { operation, scope, intent } = request
+    const binding = buildConfirmationBinding({ operation, scope, intent })
+    const confirmationId = request.confirmationId
+    await this.#consume(context, binding, confirmationId)
+  }
+
+  async #consume(
+    context: KitContext,
+    binding: ReturnType<typeof buildConfirmationBinding>,
+    confirmationId: string
+  ) {
     const signInId = this.#requireSignInId(context)
-    const binding = buildConfirmationBinding(request)
-    await this.#assertConfirmationAllowed(context, request)
-    if (typeof request.confirmationId !== 'string' || request.confirmationId === '') {
+    await this.#assertConfirmationAllowed(context, binding.request)
+    if (typeof confirmationId !== 'string' || confirmationId === '') {
       throw new E_PASSWORD_CONFIRMATION_REQUIRED()
     }
     const now = this.#readNow()
@@ -317,11 +353,11 @@ export class PasswordConfirmations {
     const query = context.trx
       .from(this.#config.table)
       .where({
-        id: request.confirmationId,
+        id: confirmationId,
         user_id: context.account.id,
         account_session_id: signInId,
-        operation: binding.operation,
-        scope: binding.scope,
+        operation: binding.request.operation,
+        scope: binding.request.scope,
         intent_hash: binding.intentHash,
       })
       .whereNull('consumed_at')
@@ -340,29 +376,34 @@ export class PasswordConfirmations {
 
   /**
    * Spends the confirmation and runs the protected operation in one account transaction.
-   * Prefer this over calling `consume` directly.
+   * Prefer this over calling `consume` directly. Use the frozen canonical request passed
+   * to the callback as the source for the protected write.
    *
    * @example
    * ```ts
    * await passwordConfirmations.withConfirmation(
    *   input,
    *   { confirmationId, operation: 'transfer-ownership', scope: companyId, intent: { toUserId } },
-   *   async (context) => transferOwnership(context, companyId, toUserId)
+   *   async (context, confirmed) => {
+   *     const { toUserId } = confirmed.intent as { toUserId: string }
+   *     return transferOwnership(context, confirmed.scope, toUserId)
+   *   }
    * )
    * ```
    */
-  withConfirmation<T>(
+  async withConfirmation<T>(
     input: CurrentAccountInput,
     request: ConsumeRequest,
-    run: (context: KitContext) => Promise<T>
+    run: (context: KitContext, request: Readonly<ConfirmationRequest>) => Promise<T>
   ): Promise<T> {
-    return this.#accountKit.authentication.withCurrent(
-      snapshotCurrentAccount(input),
-      async (context) => {
-        await this.consume(context, request)
-        return run(context)
-      }
-    )
+    const current = snapshotCurrentAccount(input)
+    const { operation, scope, intent } = request
+    const binding = buildConfirmationBinding({ operation, scope, intent })
+    const confirmationId = request.confirmationId
+    return this.#accountKit.authentication.withCurrent(current, async (context) => {
+      await this.#consume(context, binding, confirmationId)
+      return run(context, binding.request)
+    })
   }
 
   /**

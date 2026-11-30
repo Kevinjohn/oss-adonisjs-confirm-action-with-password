@@ -135,4 +135,47 @@ test.group('PasswordConfirmationAuthorization', () => {
       await fixture.close()
     }
   }).timeout(30_000)
+
+  test('required mode refuses service resolution without a policy', async ({ assert }) => {
+    const fixture = await bootWith()
+    try {
+      await assert.rejects(
+        () => fixture.app.container.make('password_confirmations.manager'),
+        RuntimeException,
+        /register or configure authorize/
+      )
+    } finally {
+      await fixture.close()
+    }
+  }).timeout(30_000)
+
+  test('a registered loader must return a policy', async ({ assert }) => {
+    const fixture = await bootWith()
+    try {
+      const authorization = await fixture.app.container.make(PasswordConfirmationAuthorization)
+      authorization.register(async () => undefined)
+      await assert.rejects(
+        () => fixture.app.container.make('password_confirmations.manager'),
+        RuntimeException,
+        /did not load a password confirmation authorize callback/
+      )
+    } finally {
+      await fixture.close()
+    }
+  }).timeout(30_000)
+
+  test('password-only mode refuses to resolve with a registered policy', async ({ assert }) => {
+    const fixture = await bootWith({ authorization: 'password-only' })
+    try {
+      const authorization = await fixture.app.container.make(PasswordConfirmationAuthorization)
+      authorization.register(() => async () => true)
+      await assert.rejects(
+        () => fixture.app.container.make('password_confirmations.manager'),
+        RuntimeException,
+        /authorize cannot be set with authorization: 'password-only'/
+      )
+    } finally {
+      await fixture.close()
+    }
+  }).timeout(30_000)
 })

@@ -39,7 +39,7 @@ export interface ConfirmationRequest {
   scope: string
   /**
    * The exact operation contents. JSON values only; bound by a canonical SHA-256 hash of its JSON
-   * projection. Keep it small and do not change it after the call starts.
+   * projection. Keep it small. The service snapshots this projection at method entry.
    */
   intent: unknown
 }
@@ -64,7 +64,7 @@ export interface IssuedConfirmation {
 /** Host authorisation callback, run under the Account Kit lock at both issuance stages and at spend. */
 export type AuthorizeConfirmation = (
   context: KitContext,
-  request: ConfirmationRequest
+  request: Readonly<ConfirmationRequest>
 ) => Promise<boolean>
 
 /** Options for `config/password_confirmations.ts`. */
@@ -88,14 +88,16 @@ export interface PasswordConfirmationsConfig {
    * `AggregateError` carrying both faults, with the throw as `cause`, if the refund fails too).
    */
   verifyPassword?: (hashed: string, password: string) => Promise<boolean>
+  /** Require a policy by default. Choose 'password-only' when the host handles access checks. */
+  authorization?: 'required' | 'password-only'
   /**
    * Host authorisation callback that the account context and request can answer, such as "only
    * the resource owner" or "only an account with the operation's role". Request-bound state, such
    * as masquerade, is not in the context: check it in the route before confirming and before
-   * spending. Default allows; anything other than literal `true` refuses. Use
+   * spending. Anything other than literal `true` refuses. Use
    * `context.trx` only, no side effects: it runs at both issuance stages, at spend, and again on a
-   * retry. Treat `request.intent` as read-only. May instead come from
-   * `PasswordConfirmationAuthorization`, but not from both.
+   * retry. The callback receives the frozen canonical request. Supply it here or through
+   * `PasswordConfirmationAuthorization` when `authorization` is `'required'`.
    */
   authorize?: AuthorizeConfirmation
   /**
@@ -122,11 +124,12 @@ export interface ResolvedPasswordConfirmationsConfig {
   usersTable: string
   readPasswordHash?: PasswordConfirmationsConfig['readPasswordHash']
   verifyPassword?: PasswordConfirmationsConfig['verifyPassword']
-  /** Absent when not configured: the service then allows. */
+  authorization: NonNullable<PasswordConfirmationsConfig['authorization']>
+  /** Required at service construction in 'required' mode. */
   authorize?: AuthorizeConfirmation
   throttle: false | ConfirmationThrottle
 }
 
-/** Loads an authorization callback when the confirmation service is first resolved. */
+/** Loads an authorization callback at service resolution. Returning undefined fails resolution. */
 export type LoadConfirmationAuthorization = () =>
   AuthorizeConfirmation | undefined | Promise<AuthorizeConfirmation | undefined>

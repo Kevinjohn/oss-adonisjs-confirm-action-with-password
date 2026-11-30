@@ -36,7 +36,8 @@ export class PasswordConfirmationAuthorization {
   #resolved?: Promise<AuthorizeConfirmation | undefined>
 
   /**
-   * Registers a loader before the confirmation service is first resolved.
+   * Registers a loader before the confirmation service is first resolved. The loader must return
+   * the policy callback at resolution.
    *
    * @throws {InvalidArgumentsException} The loader is not a function.
    * @throws {RuntimeException} A loader was already registered or resolution has started.
@@ -67,8 +68,14 @@ export class PasswordConfirmationAuthorization {
   /** @internal */
   resolve(): Promise<AuthorizeConfirmation | undefined> {
     this.#resolved ??= Promise.resolve().then(async () => {
-      const authorize = (await this.#load?.()) ?? undefined
-      if (authorize !== undefined && typeof authorize !== 'function') {
+      if (!this.#load) return undefined
+      const authorize = await this.#load()
+      if (authorize === undefined || authorize === null) {
+        throw new RuntimeException(
+          'PasswordConfirmationAuthorization did not load a password confirmation authorize callback'
+        )
+      }
+      if (typeof authorize !== 'function') {
         throw new InvalidArgumentsException('Password confirmation authorize must be a function')
       }
       return authorize

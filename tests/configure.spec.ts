@@ -83,7 +83,7 @@ test.group('configure', () => {
     assert.include(migration, `table.index(['consumed_at'])`)
     const generatedConfig = await fs.contents('config/password_confirmations.ts')
     assert.include(generatedConfig, `window: '5m'`)
-    assert.include(generatedConfig, `// authorize: async () => true,`)
+    assert.include(generatedConfig, `authorization: 'required'`)
     assert.notMatch(generatedConfig, /^\s*authorize:/m)
     const rc = await fs.contents('adonisrc.ts')
     assert.lengthOf(

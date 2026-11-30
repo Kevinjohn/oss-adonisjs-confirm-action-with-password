@@ -84,7 +84,7 @@ async function withHeldLimiter(
       use: ((options: ConfirmationThrottle) =>
         wrapHeldLimiter(manager.use(options))) as unknown as typeof manager.use,
     },
-    config: defineConfig(config),
+    config: defineConfig({ authorization: 'password-only', ...config }),
     verifyPassword: (hashed, password) => hash.verify(hashed, password),
     now: () => fixture.clock.now,
   })
@@ -419,7 +419,7 @@ test.group('Wrong-password throttling', (group) => {
             },
           })) as unknown as typeof manager.use,
       },
-      config: defineConfig({ throttle: { requests: 1 } }),
+      config: defineConfig({ authorization: 'password-only', throttle: { requests: 1 } }),
       verifyPassword: async () => Promise.reject(verifierFault),
     })
     const { input } = await signInTestUser()

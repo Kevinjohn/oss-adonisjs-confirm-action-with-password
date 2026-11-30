@@ -30,9 +30,7 @@ function serializeCanonicalIntent(value: unknown, depth = 0): string {
     if (!Number.isFinite(value))
       throw new E_PASSWORD_CONFIRMATION_INVALID_REQUEST('non-finite number')
     // Integers past 2^53 have already lost precision, so distinct ids could share a hash; send them
-    // as strings. -0 hashes as 0 on purpose: canonical JSON writes both as "0", so a confirmation
-    // for one may be spent with the other. Code can still tell them apart (Object.is, 1 / x), so an
-    // operation whose meaning depends on the sign must send it as a string.
+    // as strings. Canonical JSON represents both -0 and 0 as "0"; use strings when the sign matters.
     if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
       throw new E_PASSWORD_CONFIRMATION_INVALID_REQUEST('unsafe integer; send it as a string')
     }
@@ -65,15 +63,20 @@ function requireBoundedName(value: unknown, field: string) {
   return value
 }
 
-/** Validates a request and returns its normalized binding: operation, scope and intent hash. */
+function freezeJsonValue(_key: string, value: unknown): unknown {
+  return value !== null && typeof value === 'object' ? Object.freeze(value) : value
+}
+
+/** Returns the frozen canonical request and its hash, reading the input fields once. */
 export function buildConfirmationBinding(request: ConfirmationRequest) {
   const operation = requireBoundedName(request.operation, 'operation')
   const scope = requireBoundedName(request.scope, 'scope')
-  if (request.intent === undefined)
-    throw new E_PASSWORD_CONFIRMATION_INVALID_REQUEST('intent is required')
-  // Preserve the released hash projection for confirmations issued before the API rename.
-  const intentHash = createHash('sha256')
-    .update(serializeCanonicalIntent({ action: operation, scope, intent: request.intent }))
-    .digest('hex')
-  return { operation, scope, intentHash }
+  const intent = request.intent
+  if (intent === undefined) throw new E_PASSWORD_CONFIRMATION_INVALID_REQUEST('intent is required')
+  // Keep the released envelope so existing confirmations retain their bindings.
+  const canonical = serializeCanonicalIntent({ action: operation, scope, intent })
+  const projection = JSON.parse(canonical, freezeJsonValue) as Pick<ConfirmationRequest, 'intent'>
+  const snapshot = Object.freeze({ operation, scope, intent: projection.intent })
+  const intentHash = createHash('sha256').update(canonical).digest('hex')
+  return { request: snapshot, intentHash }
 }

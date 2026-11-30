@@ -69,7 +69,7 @@ function resolveThrottle(throttle: PasswordConfirmationsConfig['throttle']) {
  * ```ts
  * import { defineConfig } from '@kevinjohn/adonisjs-confirm-action-with-password'
  *
- * export default defineConfig({ window: '3 minutes' })
+ * export default defineConfig({ window: '3 minutes', authorization: 'password-only' })
  * ```
  */
 export function defineConfig(
@@ -102,13 +102,22 @@ export function defineConfig(
       throw invalidConfig(`${name} must be a function`)
     }
   }
+  const authorization = config.authorization ?? 'required'
+  if (authorization !== 'required' && authorization !== 'password-only') {
+    throw invalidConfig("authorization must be 'required' or 'password-only'")
+  }
+  const authorize = config.authorize ?? undefined
+  if (authorization === 'password-only' && authorize) {
+    throw invalidConfig("authorize cannot be set with authorization: 'password-only'")
+  }
   return {
     windowMs,
     table,
     usersTable,
     readPasswordHash: config.readPasswordHash ?? undefined,
     verifyPassword: config.verifyPassword ?? undefined,
-    authorize: config.authorize ?? undefined,
+    authorization,
+    authorize,
     throttle: resolveThrottle(config.throttle),
   }
 }
