@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Require `@kevinjohn/adonisjs-account-kit` `0.12.0`.
 - Add the `@kevinjohn/adonisjs-confirm-action-with-password/testing` entrypoint exporting
   `fakePasswordConfirmations`, `PasswordConfirmationsFake`, and `PasswordConfirmationsOverrides`
   so tests can install scoped, disposable overrides on the container-managed confirmation service
