@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.9.0 - 2026-11-30
+
+- **Breaking:** Require `@kevinjohn/adonisjs-account-kit` `0.13.0`.
 - **Breaking:** Require a confirmation authorisation policy by default. Keep one existing
   `authorize` callback or provider registration. If the application owns all access checks,
   select `authorization: 'password-only'` and remove any configured or registered policy.
