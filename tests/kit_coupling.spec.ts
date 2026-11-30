@@ -69,8 +69,8 @@ test.group('Account Kit coupling canary', (group) => {
         to,
         onDelete,
       })),
-      { from: 'sign_in_id', table: 'account_sessions', to: 'id', onDelete: 'CASCADE' },
-      'KIT COUPLING: password_confirmations.sign_in_id must cascade from account_sessions.id'
+      { from: 'account_session_id', table: 'account_sessions', to: 'id', onDelete: 'CASCADE' },
+      'KIT COUPLING: password_confirmations.account_session_id must cascade from account_sessions.id'
     )
   })
 
