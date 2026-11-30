@@ -2,6 +2,8 @@
 
 Source reviewed against `feea0995cfac7db78fe30443b64cd3a952d87af9` (0.8.0), with Account Kit 0.12.0 pinned by the package. The catalogue covers account-holder, host and release-maintainer journeys. Test and example links identify evidence locations and remain outside the source review.
 
+Issuance, spending, configuration and policy registration were refreshed against main at `7e7fb8e9` (PR #133).
+
 ## Index
 
 | Story                                                          | Operation                                           | Status   |

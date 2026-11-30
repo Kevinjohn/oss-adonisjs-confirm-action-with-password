@@ -29,11 +29,11 @@ As an application operator, I want to install the provider and storage so that c
 | `usersTable`       | Config string          | Optional; default `users`; plain SQL identifier.                                                                                                                                                                                      |
 | `readPasswordHash` | Callback               | Optional; receives `userId` and `trx`; default reads the `password` column of `usersTable` through the Kit transaction. Return hash or null.                                                                                          |
 | `verifyPassword`   | Callback               | Optional; receives hash and password; default is the application's hash service; return false for a wrong password.                                                                                                                   |
-| `authorization`    | Config string          | Defaults to `'required'`. Choose `'password-only'` when the host handles access checks separately.                                                                                                                                    |
+| `authorization`    | Config string          | Defaults to `'required'`. Choose `'password-only'` when the host handles access checks separately and supplies no policy.                                                                                                             |
 | `authorize`        | Callback               | Required by default at service resolution. Supply it here or register it from a host provider. Receives the context and frozen canonical request. See [US-CONFIRM-09](US-CONFIRM-09-register-authorization.md).                       |
 | `throttle`         | Object or `false`      | Optional; defaults 5 `requests`, `duration` `'1 minute'`, `blockDuration` `'20 minutes'`; `requests` must be a positive safe integer and each duration must parse to a positive safe-integer number of seconds; `false` turns it off. |
 
-- `defineConfig` refuses wrong JavaScript types when the config loads, with `InvalidArgumentsException` naming the key: a config that is not an object, table names that are not strings, callbacks that are not functions and a `throttle` that is neither an object nor `false`. Top-level `undefined` and `null` use the option defaults where supplied. Within the throttle object, omitted or `undefined` fields use their defaults and `null` fields fail validation. A missing `authorize` stays unset during config validation. A duration that fails to parse keeps the parser's error as `cause`. [Config validation](../src/define_config.ts) · [Spec](../tests/define_config.spec.ts)
+- `defineConfig` refuses wrong JavaScript types when the config loads, with `InvalidArgumentsException` naming the key: a config that is not an object, table names that are not strings, callbacks that are not functions and a `throttle` that is neither an object nor `false`. Top-level `undefined` and `null` use the option defaults where supplied. Within the throttle object, omitted or `undefined` fields use their defaults and `null` fields fail validation. A missing `authorize` stays unset during config validation. Invalid modes and `'password-only'` with an inline policy are rejected. A duration that fails to parse keeps the parser's error as `cause`. [Config validation](../src/define_config.ts) · [Spec](../tests/define_config.spec.ts)
 - Throttling needs `@adonisjs/limiter` registered unless `throttle` is `false`; otherwise constructing the service fails with `RuntimeException`. The provider refuses a config object without `windowMs` before resolving the authorization loader.
 - The provider binds the package service to Account Kit, Lucid and application hash/limiter dependencies. `windowMs` exposes the resolved window in milliseconds. Direct construction takes the dependencies in the public type, including a fallback verifier and optional clock. HTTP routes, origin checks and response mapping remain host-owned.
 - Custom `readPasswordHash` and `authorize` callbacks use only their supplied transaction and avoid side effects: Account Kit may retry them. Authorisation treats the intent as read-only.
@@ -51,8 +51,9 @@ flowchart TD
     K -->|No| Q["Resolve flagged options, paths or existing files; retry"]
     Q --> B
     K -->|Yes| M["Run migrations"]
-    M --> C["Implement host callbacks and origin and throttle rules"]
-    C --> D["Feature is ready for host routes"]
+    M --> C["Configure a policy or explicitly choose password-only and enforce permissions in host routes"]
+    C --> C1["Implement host origin and throttle rules"]
+    C1 --> D["Feature is ready for host routes"]
 ```
 
 ## Code flow
@@ -79,7 +80,7 @@ flowchart TD
     N -->|No, placement refused| E
     P --> E
     M --> E["Register provider"]
-    E --> F{"At app configuration load, defineConfig validates option types, window, identifiers and throttle?"}
+    E --> F{"At app configuration load, defineConfig validates options including authorisation mode and inline policy?"}
     F -->|No| G1["InvalidArgumentsException; config load fails"]
     F -->|Yes| G{"Config has windowMs on singleton resolution?"}
     G -->|No| G2["RuntimeException; service not constructed"]
