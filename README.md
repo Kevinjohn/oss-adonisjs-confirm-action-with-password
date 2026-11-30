@@ -250,14 +250,14 @@ which stage was reached:
 
 ## Companion ecosystem
 
-| Package                                                                          | Role                                                                                                                                                                               |
-| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit)             | Core account lifecycle (required peer `0.13.0`)                                                                                                                                    |
-| [Account Admission](https://github.com/Kevinjohn/oss-adonisjs-account-admission) | Domain allowlists, invitation evidence and approval queues                                                                                                                         |
-| [Access Control](https://github.com/Kevinjohn/oss-adonisjs-access-control)       | Team memberships, ranked roles and Bouncer abilities                                                                                                                               |
-| **Confirm Action with Password**                                                 | Step-up password confirmation (this package)                                                                                                                                       |
-| [Masquerade](https://github.com/Kevinjohn/oss-adonisjs-masquerade)               | Time-bounded support impersonation                                                                                                                                                 |
-| [Starter Examples](https://github.com/Kevinjohn/oss-adonisjs-starter-examples)   | Historical browser journey in the [password confirmation cookbook](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/blob/v0.18.0/docs/cookbook/password-confirmation.md) |
+| Package                                                                          | Role                                                                                                                                                                            |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit)             | Core account lifecycle (required peer `0.13.0`)                                                                                                                                 |
+| [Account Admission](https://github.com/Kevinjohn/oss-adonisjs-account-admission) | Domain allowlists, invitation evidence and approval queues                                                                                                                      |
+| [Access Control](https://github.com/Kevinjohn/oss-adonisjs-access-control)       | Team memberships, ranked roles and Bouncer abilities                                                                                                                            |
+| **Confirm Action with Password**                                                 | Step-up password confirmation (this package)                                                                                                                                    |
+| [Masquerade](https://github.com/Kevinjohn/oss-adonisjs-masquerade)               | Time-bounded support impersonation                                                                                                                                              |
+| [Starter Examples](https://github.com/Kevinjohn/oss-adonisjs-starter-examples)   | Current browser journey in the [password confirmation cookbook](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/blob/v0.19.0/docs/cookbook/password-confirmation.md) |
 
 ## Where to go next
 
