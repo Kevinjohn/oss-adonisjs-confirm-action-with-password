@@ -50,6 +50,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.12.0', (group) => {
       ...request,
       password: PW,
     })
+    assert.match(confirmationId, /^[0-9a-f]{32}$/)
     assert.equal(expiresAt, fixture.clock.now + 5 * 60_000)
     const row = await fixture.db
       .from('password_confirmations')
@@ -102,7 +103,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.12.0', (group) => {
     assert.equal(result, 'spent')
   })
 
-  test('spends an outstanding proof with the released canonical binding and expiry', async ({
+  test('spends an outstanding UUID proof with the released canonical binding and expiry', async ({
     assert,
   }) => {
     const { input } = await signInTestUser()
@@ -456,6 +457,81 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.12.0', (group) => {
     )
   })
 
+  test('issuance, spend policy and protected writes use frozen canonical requests', async ({
+    assert,
+  }) => {
+    const { input } = await signInTestUser()
+    const seen: Readonly<ConfirmationRequest>[] = []
+    const reads = { operation: 0, scope: 0, intent: 0 }
+    const contents = {
+      changes: [{ toUserId: 'u2', adjustment: -0 }],
+      [Symbol('metadata')]: 'local only',
+    }
+    class Transfer {
+      get operation() {
+        reads.operation++
+        return 'transfer-ownership'
+      }
+
+      get scope() {
+        reads.scope++
+        return 'company-1'
+      }
+
+      get intent() {
+        reads.intent++
+        return contents
+      }
+    }
+    const confirmations = fixture.makePasswordConfirmations({
+      authorize: async (_context, confirmed) => {
+        seen.push(confirmed)
+        return true
+      },
+    })
+    const { confirmationId } = await confirmations.confirmPassword(
+      input,
+      Object.assign(new Transfer(), { password: PW })
+    )
+    assert.deepEqual(reads, { operation: 1, scope: 1, intent: 1 })
+    assert.lengthOf(seen, 2)
+    assert.strictEqual(seen[0], seen[1])
+    assert.notStrictEqual(seen[0].intent, contents)
+    assert.deepEqual(seen[0], {
+      operation: 'transfer-ownership',
+      scope: 'company-1',
+      intent: { changes: [{ toUserId: 'u2', adjustment: 0 }] },
+    })
+    const projection = seen[0].intent as typeof contents
+    for (const value of [seen[0], projection, projection.changes, projection.changes[0]]) {
+      assert.isTrue(Object.isFrozen(value))
+    }
+
+    await confirmations.withConfirmation(
+      input,
+      Object.assign(new Transfer(), { confirmationId }),
+      async ({ trx }, confirmed) => {
+        assert.strictEqual(confirmed, seen[2])
+        assert.deepEqual(confirmed, seen[0])
+        await trx
+          .from('users')
+          .where('id', input.userId)
+          .update({ email: `${confirmed.scope}@x.test` })
+      }
+    )
+    assert.deepEqual(reads, { operation: 2, scope: 2, intent: 2 })
+    const updatedUser = await fixture.db.from('users').where('id', input.userId).firstOrFail()
+    assert.equal(updatedUser.email, 'company-1@x.test')
+
+    const next = await confirmations.confirmPassword(input, { ...seen[0], password: PW })
+    await fixture.kit.authentication.withCurrent(input, (context) =>
+      confirmations.consume(context, Object.assign(new Transfer(), next))
+    )
+    assert.deepEqual(reads, { operation: 3, scope: 3, intent: 3 })
+    assert.deepEqual(seen[5], seen[0])
+    assert.isTrue(Object.isFrozen(seen[5]))
+  })
+
   test('consume works inside a caller-owned withCurrent and refuses a missing confirmation id', async ({
     assert,
   }) => {
@@ -730,7 +806,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.12.0', (group) => {
         } as typeof fixture.kit.authentication,
       },
       db: fixture.db,
-      config: defineConfig({ throttle: false }),
+      config: defineConfig({ authorization: 'password-only', throttle: false }),
       verifyPassword: async (hashedPassword, password) => {
         hashed++
         return hash.verify(hashedPassword, password)

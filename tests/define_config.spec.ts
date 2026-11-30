@@ -33,6 +33,7 @@ test.group('defineConfig', () => {
     assert.equal(config.windowMs, 5 * 60_000)
     assert.equal(config.table, 'password_confirmations')
     assert.equal(config.usersTable, 'users')
+    assert.equal(config.authorization, 'required')
     // Left unset so the provider can tell a configured authorize from a registered one.
     assert.isUndefined(config.authorize)
     assert.equal(defineConfig({ window: '90s' }).windowMs, 90_000)
@@ -129,6 +130,15 @@ test.group('defineConfig', () => {
     assert.match(refusal({ authorize: true }).message, /authorize must be a function/)
     assert.match(refusal({ verifyPassword: 'bcrypt' }).message, /verifyPassword must be a function/)
     assert.match(refusal({ readPasswordHash: {} }).message, /readPasswordHash must be a function/)
+  })
+
+  test('password-only is explicit and exclusive of an inline policy', ({ assert }) => {
+    assert.equal(defineConfig({ authorization: 'password-only' }).authorization, 'password-only')
+    assert.match(refusal({ authorization: false }).message, /authorization must be/)
+    assert.match(
+      refusal({ authorization: 'password-only', authorize: async () => true }).message,
+      /authorize cannot be set/
+    )
   })
 
   test('refuses a throttle that is neither an object nor false', ({ assert }) => {

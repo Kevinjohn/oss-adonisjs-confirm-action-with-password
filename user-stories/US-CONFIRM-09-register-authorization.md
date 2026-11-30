@@ -11,10 +11,11 @@ As a host application developer, I want to provide the service with an authoriza
 
 ## Acceptance criteria
 
-- The generated config leaves `authorize` commented out so an authorization callback can be supplied via the loader without editing the generated config first. Configure preserves an existing config on reruns.
+- The generated config sets `authorization: 'required'` and accepts a policy from either the config or a registered loader. Configure preserves an existing config on reruns.
 - `register(load)` takes one zero-argument loader that returns the callback or `undefined` synchronously or through a promise. List the host provider before any provider whose `boot()` resolves `PasswordConfirmations`. The class rejects a second registration and rejects registration after resolution begins. The provider calls the loader at first service resolution and the class caches that promise, including any rejection.
-- The provider treats an omitted callback or a `null` value from untyped code as absent. Service resolution fails with `InvalidArgumentsException` if the loader returns a non-null, non-undefined value that is not a function. It fails with `RuntimeException` if both sources supply a callback. The service allows the permission check by default when neither source provides a callback.
-- The authorization callback receives `KitContext` and `{ operation, scope, intent }`. It runs in the Kit transaction at both issuance stages and during spend. Only literal `true` permits the operation. Use the supplied transaction for reads, leave the intent unchanged and keep the callback safe to rerun.
+- Service resolution fails with `RuntimeException` if a registered loader returns `undefined` or `null`, if both sources supply a callback, or if required mode lacks a policy. An invalid loader result of any other type fails with `InvalidArgumentsException`.
+- A host that handles access checks separately can choose `authorization: 'password-only'` without a configured or registered policy.
+- The authorisation callback receives `KitContext` and the frozen canonical `{ operation, scope, intent }`. It runs in the Kit transaction at both issuance stages and during spend. Only literal `true` permits the operation. Use the supplied transaction for reads and keep the callback safe to rerun.
 
 ## User flow
 
@@ -23,11 +24,13 @@ flowchart TD
     A["Choose where to supply the operation policy"] --> B{"Load policy from config or a host provider?"}
     B -->|Config| C["Set authorize in the package config"]
     B -->|Provider| D["Register loader before service use"]
+    B -->|Host handles access checks| D2["Select password-only mode in config"]
     C --> E{"Service resolves with the chosen policy?"}
     D --> E
+    D2 --> E
     E -->|configuration or loader error| F["Correct registration, provider order or callback and restart"]
     F --> A
-    E -->|Yes| G["Service uses the callback when issuing or spending, or allows by default if absent"]
+    E -->|Yes| G["Service uses the selected mode when issuing or spending"]
 ```
 
 ## Code flow
@@ -46,10 +49,11 @@ flowchart TD
     E -->|Missing| X
     E -->|Present| F["Authorization.resolve runs and caches optional loader"]
     F -->|Loader rejects| Y["Propagate loader error"]
-    F -->|Resolves| G{"Check loader result, treating null and undefined as absent"}
-    G -->|Non-function value other than null or undefined| X1["Throw InvalidArgumentsException"]
-    G -->|Callbacks in both sources| X
-    G -->|Valid single callback or absent| H["Resolve dependencies; construct service with config.authorize or loaded callback"]
+    F -->|Empty loader result| X
+    F -->|Invalid loader result| X1
+    F -->|Resolves| G{"Policy matches the selected mode?"}
+    G -->|Both sources supply a callback| X
+    G -->|Single callback or no policy| H["Resolve dependencies and construct service"]
     H -->|Dependency or construction error| Z["Service resolution rejects"]
     H -->|Success| I["Wrap and return PasswordConfirmations manager for issuance and spending"]
 ```

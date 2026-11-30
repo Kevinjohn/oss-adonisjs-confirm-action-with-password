@@ -60,7 +60,7 @@ test.group('public types', () => {
       },
       authorize: async (context, request) => {
         expectTypeOf(context).toEqualTypeOf<KitContext>()
-        expectTypeOf(request).toEqualTypeOf<ConfirmationRequest>()
+        expectTypeOf(request).toEqualTypeOf<Readonly<ConfirmationRequest>>()
         return true
       },
     })
@@ -74,10 +74,11 @@ test.group('public types', () => {
       input: CurrentAccountInput,
       request: ConsumeRequest
     ) =>
-      service.withConfirmation(input, request, async (context) => {
+      service.withConfirmation(input, request, async (context, confirmed) => {
         expectTypeOf(context).toEqualTypeOf<KitContext>()
         expectTypeOf(context.trx).toEqualTypeOf<Trx>()
         expectTypeOf(context.account.id).toEqualTypeOf<UserId>()
+        expectTypeOf(confirmed).toEqualTypeOf<Readonly<ConfirmationRequest>>()
         return { accountId: context.account.id, written: true as const }
       })
 
@@ -108,7 +109,7 @@ test.group('public types', () => {
     expectTypeOf<ConfirmPasswordRequest>().toExtend<ConfirmationRequest>()
     expectTypeOf<ConsumeRequest>().toExtend<ConfirmationRequest>()
     expectTypeOf<AuthorizeConfirmation>().toEqualTypeOf<
-      (context: KitContext, request: ConfirmationRequest) => Promise<boolean>
+      (context: KitContext, request: Readonly<ConfirmationRequest>) => Promise<boolean>
     >()
     expectTypeOf<PasswordConfirmationAuthorization['register']>().parameters.toEqualTypeOf<
       [load: LoadConfirmationAuthorization]

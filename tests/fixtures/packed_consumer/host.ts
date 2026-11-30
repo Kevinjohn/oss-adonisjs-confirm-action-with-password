@@ -12,6 +12,7 @@ import { AccountKit, defineConfig as defineKitConfig } from '@kevinjohn/adonisjs
 import { createSqlUsersAdapter } from '@kevinjohn/adonisjs-account-kit/adapters/sql'
 import { captureNotifications } from '@kevinjohn/adonisjs-account-kit/testing/notifications'
 import {
+  PasswordConfirmationAuthorization,
   PasswordConfirmations,
   PasswordConfirmationRequiredException,
   errors,
@@ -187,6 +188,13 @@ try {
   const kit = await app.container.make(AccountKit)
   const hash = await app.container.make('hash')
   const limiter = await app.container.make('limiter.manager')
+  assert.equal(generatedConfig.authorization, 'required')
+  const authorized: Readonly<ConfirmationRequest>[] = []
+  const authorization = await app.container.make(PasswordConfirmationAuthorization)
+  authorization.register(() => async (_context, request) => {
+    authorized.push(request)
+    return request.operation === 'write'
+  })
   const service = await app.container.make('password_confirmations.manager')
   const { default: publicService } =
     await import('@kevinjohn/adonisjs-confirm-action-with-password/services/main')
@@ -202,7 +210,7 @@ try {
     kit,
     db,
     limiter,
-    config: defineConfig(),
+    config: defineConfig({ authorization: 'password-only' }),
     verifyPassword: (hashed, password) => hash.verify(hashed, password),
   }
   const legacyDependencies: RootDependencies = dependencies
@@ -232,14 +240,21 @@ try {
     ...request,
     password,
   })
+  assert.match(issued.confirmationId, /^[0-9a-f]{32}$/)
+  assert.equal(authorized.length, 2)
+  assert.equal(authorized[0], authorized[1])
   const consumeRequest = { ...request, confirmationId: issued.confirmationId }
   const result = await publicService.withConfirmation(
     input,
     consumeRequest,
-    async ({ trx, account }) => {
+    async ({ trx, account }, confirmed) => {
       type TransactionIsTyped = AssertNotAny<IsAny<typeof trx>>
       type AccountIdIsTyped = AssertNotAny<IsAny<typeof account.id>>
-      await trx.table('effects').insert({ label: 'packed' })
+      assert.equal(confirmed, authorized[2])
+      assert.ok(Object.isFrozen(confirmed.intent))
+      assert.deepEqual(confirmed, request)
+      const { label } = confirmed.intent as { label: string }
+      await trx.table('effects').insert({ label })
       return { accountId: account.id, written: true as const }
     }
   )

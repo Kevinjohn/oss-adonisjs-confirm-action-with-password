@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Breaking:** Require a confirmation authorisation policy by default. Keep an existing
+  `authorize` callback or provider registration. If the application owns all access checks,
+  add `authorization: 'password-only'` to explicitly retain password-only confirmations.
+- Use one frozen canonical request per operation for proof binding and host authorisation.
+  `withConfirmation` passes that request as the protected callback's second argument.
+- Generate confirmation IDs with 128 bits of randomness. Existing IDs and the database schema
+  remain compatible.
+
 ## 0.8.0 - 2026-11-30
 
 - Require `@kevinjohn/adonisjs-account-kit` `0.12.0`.
