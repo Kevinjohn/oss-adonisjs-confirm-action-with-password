@@ -378,6 +378,37 @@ writes are stored, so do not ask for a new confirmation and repeat the operation
 stored. From `confirmPassword` a confirmation was issued but its id was lost: ask the user to
 confirm again, and the orphan expires on its own. Every other error rolled back.
 
+## Testing
+
+To fake the confirmation service in tests across both `services/main` and container lookups, import
+`fakePasswordConfirmations` from `@kevinjohn/adonisjs-confirm-action-with-password/testing`. Any
+unoverridden members continue to delegate to the real `PasswordConfirmations` instance, and `using`
+restores the service automatically when the scope exits (or call `fake.restore()` early):
+
+```ts
+import app from '@adonisjs/core/services/app'
+import passwordConfirmations from '@kevinjohn/adonisjs-confirm-action-with-password/services/main'
+import { fakePasswordConfirmations } from '@kevinjohn/adonisjs-confirm-action-with-password/testing'
+
+test('handles confirmed action', async ({ assert }) => {
+  using fake = await fakePasswordConfirmations(app, {
+    confirmPassword: async () => ({
+      confirmationId: 'test-confirmation-id',
+      expiresAt: Date.now() + 60_000,
+    }),
+  })
+
+  const issued = await passwordConfirmations.confirmPassword(input, {
+    operation: 'delete-account',
+    scope: 'workspace-1',
+    intent: {},
+    password: 'any-password',
+  })
+  assert.equal(issued.confirmationId, 'test-confirmation-id')
+  fake.restore()
+})
+```
+
 ## Supported AdonisJS versions
 
 | Need          | Detail                                                                                                                               |

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add the `@kevinjohn/adonisjs-confirm-action-with-password/testing` entrypoint exporting
+  `fakePasswordConfirmations`, `PasswordConfirmationsFake`, and `PasswordConfirmationsOverrides`
+  so tests can install scoped, disposable overrides on the container-managed confirmation service
+  without breaking `services/main` or unoverridden methods.
+
 ## 0.7.0 - 2026-11-29
 
 - Require `@kevinjohn/adonisjs-account-kit` `0.11.0`. Custom session guards call

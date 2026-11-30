@@ -12,6 +12,7 @@ import type { ApplicationService } from '@adonisjs/core/types'
 import { AccountKit } from '@kevinjohn/adonisjs-account-kit'
 import { PasswordConfirmations } from '../src/password_confirmations.ts'
 import { PasswordConfirmationAuthorization } from '../src/authorization.ts'
+import { PasswordConfirmationsFakes } from '../src/password_confirmations_fakes.ts'
 import type { ResolvedPasswordConfirmationsConfig } from '../src/types.ts'
 
 declare module '@adonisjs/core/types' {
@@ -29,6 +30,7 @@ export default class PasswordConfirmationsProvider {
       PasswordConfirmationAuthorization,
       () => new PasswordConfirmationAuthorization()
     )
+    this.app.container.singleton(PasswordConfirmationsFakes, () => new PasswordConfirmationsFakes())
     this.app.container.singleton('password_confirmations.manager', async (resolver) => {
       const config = this.app.config.get<ResolvedPasswordConfirmationsConfig | undefined>(
         'password_confirmations'
@@ -51,13 +53,15 @@ export default class PasswordConfirmationsProvider {
         config.throttle && this.app.container.hasBinding('limiter.manager')
           ? await resolver.make('limiter.manager')
           : undefined
-      return new PasswordConfirmations({
+      const service = new PasswordConfirmations({
         limiter,
         kit: await resolver.make(AccountKit),
         db: await resolver.make('lucid.db'),
         config: { ...config, authorize: config.authorize ?? authorize },
         verifyPassword: (hashed, password) => hash.verify(hashed, password),
       })
+      const fakes = await resolver.make(PasswordConfirmationsFakes)
+      return fakes.wrap(service)
     })
   }
 }
