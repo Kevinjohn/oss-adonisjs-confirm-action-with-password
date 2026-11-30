@@ -8,7 +8,7 @@
  */
 
 import { test } from '@japa/runner'
-import type { ContainerBindings } from '@adonisjs/core/types'
+import type { ApplicationService, ContainerBindings } from '@adonisjs/core/types'
 import type { CurrentAccountInput, Trx, UserId } from '@kevinjohn/adonisjs-account-kit/types'
 import {
   defineConfig,
@@ -27,6 +27,11 @@ import {
 } from '../index.ts'
 import type passwordConfirmations from '../services/main.ts'
 import type PasswordConfirmationsProvider from '../providers/password_confirmations_provider.ts'
+import type {
+  fakePasswordConfirmations,
+  PasswordConfirmationsFake,
+  PasswordConfirmationsOverrides,
+} from '../src/testing/main.ts'
 
 test.group('public types', () => {
   test('services/main and container binding resolve to PasswordConfirmations', ({
@@ -108,5 +113,19 @@ test.group('public types', () => {
     expectTypeOf<PasswordConfirmationAuthorization['register']>().parameters.toEqualTypeOf<
       [load: LoadConfirmationAuthorization]
     >()
+  })
+
+  test('testing entrypoint exports fakePasswordConfirmations, PasswordConfirmationsFake and PasswordConfirmationsOverrides', ({
+    expectTypeOf,
+  }) => {
+    expectTypeOf<typeof fakePasswordConfirmations>().parameters.toEqualTypeOf<
+      [app: ApplicationService, overrides: PasswordConfirmationsOverrides]
+    >()
+    expectTypeOf<typeof fakePasswordConfirmations>().returns.toEqualTypeOf<
+      Promise<PasswordConfirmationsFake>
+    >()
+    expectTypeOf<PasswordConfirmationsFake>().toExtend<Disposable>()
+    expectTypeOf<PasswordConfirmationsFake['restore']>().toEqualTypeOf<() => void>()
+    expectTypeOf<PasswordConfirmationsOverrides>().toEqualTypeOf<Partial<PasswordConfirmations>>()
   })
 })

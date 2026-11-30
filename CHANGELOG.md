@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Require `@kevinjohn/adonisjs-account-kit` `0.12.0`.
+- Add the `@kevinjohn/adonisjs-confirm-action-with-password/testing` entrypoint exporting
+  `fakePasswordConfirmations`, `PasswordConfirmationsFake`, and `PasswordConfirmationsOverrides`
+  so tests can install scoped, disposable overrides on the container-managed confirmation service
+  without breaking `services/main` or unoverridden methods.
 - **Breaking:** Rename the confirmations table column from `sign_in_id` to `account_session_id` to
   match the `account_sessions` table it references. Apply the
   [upgrade migration below](#upgrade-the-confirmations-table-from-070) when upgrading an existing

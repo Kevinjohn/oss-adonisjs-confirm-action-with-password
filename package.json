@@ -23,6 +23,7 @@
   "exports": {
     ".": "./build/index.js",
     "./types": "./build/src/types.js",
+    "./testing": "./build/src/testing/main.js",
     "./services/main": "./build/services/main.js",
     "./password_confirmations_provider": "./build/providers/password_confirmations_provider.js"
   },
@@ -123,6 +124,7 @@
       "./index.ts",
       "./configure.ts",
       "./src/types.ts",
+      "./src/testing/main.ts",
       "./services/main.ts",
       "./providers/password_confirmations_provider.ts",
       "./stubs/main.ts"
