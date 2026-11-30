@@ -50,7 +50,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.12.0', (group) => {
       ...request,
       password: PW,
     })
-    assert.match(confirmationId, /^[0-9a-f]{32}$/)
+    assert.match(confirmationId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
     assert.equal(expiresAt, fixture.clock.now + 5 * 60_000)
     const row = await fixture.db
       .from('password_confirmations')

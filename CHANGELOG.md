@@ -7,7 +7,8 @@
   add `authorization: 'password-only'` to explicitly retain password-only confirmations.
 - Use one frozen canonical request per operation for proof binding and host authorisation.
   `withConfirmation` passes that request as the protected callback's second argument.
-- Generate confirmation IDs with 128 bits of randomness. Existing IDs and the database schema
+- Generate confirmation IDs with 128 bits of randomness in the existing 36-character
+  hex-and-hyphen layout. Treat IDs as opaque strings. Existing IDs and the database schema
   remain compatible.
 
 ## 0.8.0 - 2026-11-30

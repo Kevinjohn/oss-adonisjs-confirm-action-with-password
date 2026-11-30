@@ -217,8 +217,9 @@ values such as IDs, amounts or the digest of a bulk operation. The service hashe
 and passes the same frozen request to the policy and to the protected `withConfirmation`
 callback. Use that callback's second argument for the values your transaction acts on.
 
-Treat confirmation IDs as opaque strings. Newly issued IDs fit the existing 36-character column
-and previously issued IDs remain spendable within their existing window and binding.
+Treat confirmation IDs as opaque strings. New IDs retain the 36-character hex-and-hyphen layout
+and use every bit for randomness. Pass them through as strings without UUID version or variant
+validation. Previously issued IDs remain spendable within their existing window and binding.
 
 ## Errors
 

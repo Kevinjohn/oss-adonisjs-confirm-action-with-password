@@ -46,6 +46,18 @@ function extractAffectedRowCount(result: unknown) {
   return Array.isArray(result) ? Number(result[0]) : Number(result)
 }
 
+function generateConfirmationId() {
+  const hex = randomBytes(16).toString('hex')
+  // Preserve the released layout without reserving any version or variant bits.
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join('-')
+}
+
 /**
  * Ask for the password again before a sensitive operation, built on Account Kit's public
  * `authentication.withCurrent`. Issuance reads and writes under the account lock in two Kit
@@ -206,7 +218,8 @@ export class PasswordConfirmations {
     // The Kit reads these fields on every call. A host that refreshes its credential object in
     // place must not move stage two onto another sign-in than the one whose hash was checked.
     const current = snapshotCurrentAccount(input)
-    const binding = buildConfirmationBinding(request)
+    const { operation, scope, intent } = request
+    const binding = buildConfirmationBinding({ operation, scope, intent })
     const password = request.password
     const issuanceSnapshot = await this.#accountKit.authentication.withCurrent(
       current,
@@ -281,7 +294,7 @@ export class PasswordConfirmations {
           query.where('expires_at', '<=', issuedAt).orWhereNotNull('consumed_at')
         })
         .delete()
-      const confirmationId = randomBytes(16).toString('hex')
+      const confirmationId = generateConfirmationId()
       await context.trx.table(this.#config.table).insert({
         id: confirmationId,
         user_id: context.account.id,
@@ -319,7 +332,8 @@ export class PasswordConfirmations {
    * ```
    */
   async consume(context: KitContext, request: ConsumeRequest) {
-    const binding = buildConfirmationBinding(request)
+    const { operation, scope, intent } = request
+    const binding = buildConfirmationBinding({ operation, scope, intent })
     const confirmationId = request.confirmationId
     await this.#consume(context, binding, confirmationId)
   }
@@ -383,7 +397,8 @@ export class PasswordConfirmations {
     run: (context: KitContext, request: Readonly<ConfirmationRequest>) => Promise<T>
   ): Promise<T> {
     const current = snapshotCurrentAccount(input)
-    const binding = buildConfirmationBinding(request)
+    const { operation, scope, intent } = request
+    const binding = buildConfirmationBinding({ operation, scope, intent })
     const confirmationId = request.confirmationId
     return this.#accountKit.authentication.withCurrent(current, async (context) => {
       await this.#consume(context, binding, confirmationId)

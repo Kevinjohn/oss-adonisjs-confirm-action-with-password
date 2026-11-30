@@ -240,7 +240,7 @@ try {
     ...request,
     password,
   })
-  assert.match(issued.confirmationId, /^[0-9a-f]{32}$/)
+  assert.match(issued.confirmationId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
   assert.equal(authorized.length, 2)
   assert.equal(authorized[0], authorized[1])
   const consumeRequest = { ...request, confirmationId: issued.confirmationId }
