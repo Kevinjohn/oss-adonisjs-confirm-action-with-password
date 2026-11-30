@@ -112,7 +112,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.12.0', (group) => {
       await context.trx.table('password_confirmations').insert({
         id: confirmationId,
         user_id: context.account.id,
-        sign_in_id: context.signInId,
+        account_session_id: context.signInId,
         credential_revision: await context.readCredentialRevision(),
         operation: 'transfer-ownership',
         scope: 'company-1',
@@ -661,7 +661,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.12.0', (group) => {
     await fixture.db
       .from('password_confirmations')
       .where('id', confirmationId)
-      .update({ sign_in_id: intruderSignIn, credential_revision: null })
+      .update({ account_session_id: intruderSignIn, credential_revision: null })
     assert.equal(
       await readCallResult(
         confirmations.withConfirmation(

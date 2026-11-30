@@ -11,7 +11,7 @@ As a host application developer, I want to provide the service with an authoriza
 
 ## Acceptance criteria
 
-- The generated config includes `authorize: async () => true`. Remove that setting to supply the authorization callback via the loader. Configure preserves an existing config on reruns.
+- The generated config leaves `authorize` commented out so an authorization callback can be supplied via the loader without editing the generated config first. Configure preserves an existing config on reruns.
 - `register(load)` takes one zero-argument loader that returns the callback or `undefined` synchronously or through a promise. List the host provider before any provider whose `boot()` resolves `PasswordConfirmations`. The class rejects a second registration and rejects registration after resolution begins. The provider calls the loader at first service resolution and the class caches that promise, including any rejection.
 - The provider treats an omitted callback or a `null` value from untyped code as absent. Service resolution fails with `InvalidArgumentsException` if the loader returns a non-null, non-undefined value that is not a function. It fails with `RuntimeException` if both sources supply a callback. The service allows the permission check by default when neither source provides a callback.
 - The authorization callback receives `KitContext` and `{ operation, scope, intent }`. It runs in the Kit transaction at both issuance stages and during spend. Only literal `true` permits the operation. Use the supplied transaction for reads, leave the intent unchanged and keep the callback safe to rerun.

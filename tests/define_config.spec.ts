@@ -55,16 +55,26 @@ test.group('defineConfig', () => {
 
   test('refuses throttle durations the limiter cannot count', ({ assert }) => {
     // The limiter counts whole seconds: '1ms' parses to 0, which its memory store never expires.
-    for (const duration of ['soon', 0, -1, 1.5, '1ms', Number.NaN, undefined]) {
+    for (const duration of ['soon', 0, -1, 1.5, '1ms', Number.NaN, null]) {
       assert.throws(
-        () => defineConfig({ throttle: { duration } }),
+        () => defineUntyped({ throttle: { duration } }),
         /throttle\.duration must be a duration of at least one second/
       )
       assert.throws(
-        () => defineConfig({ throttle: { blockDuration: duration } }),
+        () => defineUntyped({ throttle: { blockDuration: duration } }),
         /throttle\.blockDuration must be a duration of at least one second/
       )
     }
+    assert.deepEqual(
+      defineConfig({
+        throttle: { requests: undefined, duration: undefined, blockDuration: undefined },
+      }).throttle,
+      {
+        requests: 5,
+        duration: '1 minute',
+        blockDuration: '20 minutes',
+      }
+    )
     assert.deepEqual(defineConfig({ throttle: { duration: 30, blockDuration: '1s' } }).throttle, {
       requests: 5,
       duration: 30,
@@ -87,11 +97,15 @@ test.group('defineConfig', () => {
       window: null,
       table: null,
       usersTable: null,
+      readPasswordHash: null,
+      verifyPassword: null,
       authorize: null,
       throttle: null,
     })
     assert.equal(absent.windowMs, 5 * 60_000)
     assert.equal(absent.table, 'password_confirmations')
+    assert.isUndefined(absent.readPasswordHash)
+    assert.isUndefined(absent.verifyPassword)
     assert.isUndefined(absent.authorize)
     assert.deepEqual(absent.throttle, defineConfig().throttle)
   })
