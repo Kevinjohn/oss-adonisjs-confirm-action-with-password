@@ -30,7 +30,7 @@ flowchart TD
 
 ## Code flow
 
-Scope: release workflow and common local package gate.
+Scope: release workflow and common local package gate, including the runner handoff to the installed-host fixture. The linked fixture records the host-specific assertions.
 
 ```mermaid
 flowchart TD
@@ -41,7 +41,8 @@ flowchart TD
     C -->|No| X
     C -->|Yes| P{"Build, pack candidate and calculate valid SHA-256 succeed?"}
     P -->|No| X
-    P -->|Yes| G{"Both installed consumer runs succeed?"}
+    P -->|Yes| M["test_packed_consumer.mjs installs the archive and runs the host fixture and type checker under both compilers"]
+    M --> G{"Both installed consumer runs succeed?"}
     G -->|No| X
     G -->|Yes| H{"Archive digest unchanged?"}
     H -->|No| X
