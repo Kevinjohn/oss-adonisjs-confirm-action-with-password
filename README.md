@@ -48,6 +48,8 @@ Run `configure` after Account Kit's so the `password_confirmations` migration so
 `account_sessions`. Upgrading from an older pre-release? Check the schema upgrade notes in
 [CHANGELOG.md](CHANGELOG.md).
 
+<a id="usage"></a>
+
 ## Quick example
 
 Step 1 issues the confirmation; Step 2 spends it atomically with your write:
@@ -84,6 +86,8 @@ await passwordConfirmations.withConfirmation(
 request fields. Schedule `passwordConfirmations.prune()` to clear spent and expired rows. If you
 already have an active `kit.authentication.withCurrent` transaction, call
 `passwordConfirmations.consume(context, ...)`.
+
+<a id="rules-the-host-must-keep"></a>
 
 ## Key boundaries
 
@@ -241,6 +245,12 @@ which stage was reached:
 - **Project files**: [CHANGELOG.md](CHANGELOG.md),
   [CONTRIBUTING.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.8.0/CONTRIBUTING.md),
   [SECURITY.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.8.0/SECURITY.md).
+
+## Supported AdonisJS versions
+
+Use AdonisJS 7, Node.js 24 or later and Account Kit 0.12.0 with the session strategy and
+`sessionManagement` enabled. Use a server-side session store so sign-out invalidates a copied
+session cookie. The release is tested on SQLite. PostgreSQL compatibility is unverified.
 
 ## License
 

@@ -1,10 +1,13 @@
 # Decision gaps
 
-## Guide discrepancy
+## Resolved guide discrepancy
 
-| Guide                                                                                                                                      | Current implementation                                                                                                                                                                                                                                                                                                                                               | Catalogue treatment                                                                                                                  | Resolution needed                                      |
-| ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
-| [README error handling](../README.md#errors) describes `E_ACCOUNT_KIT_POST_COMMIT` from issuance as an issued confirmation with a lost ID. | [`confirmPassword`](../src/password_confirmations.ts#L190) first awaits a Kit transaction that only obtains the password snapshot. A [post-commit failure from Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/3f6802b2079ab50b80502110c4475063e5e3d806/src/transaction.ts#L209-L226) there stops issuance before verification or insertion. | [US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md) distinguishes failure after the snapshot from failure after the insert commits. | Qualify the README recovery note to cover both stages. |
+**Fixed.** The [README recovery guidance](../README.md#errors) now distinguishes the password
+snapshot, confirmation issuance and protected spend. A post-commit failure at the snapshot ends
+[issuance](../src/password_confirmations.ts#L190) before verification or insertion.
+[US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md) traces the two issuance transactions.
+[US-CONFIRM-02](US-CONFIRM-02-spend-confirmation.md) distinguishes a rollback from a post-commit
+error that requires reconciling the stored result before retrying.
 
 ## Retained boundaries
 
