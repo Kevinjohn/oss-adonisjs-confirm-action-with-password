@@ -523,9 +523,15 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.12.0', (group) => {
     const updatedUser = await fixture.db.from('users').where('id', input.userId).firstOrFail()
     assert.equal(updatedUser.email, 'company-1@x.test')
 
-    const next = await confirmations.confirmPassword(input, { ...seen[0], password: PW })
+    const { confirmationId: nextConfirmationId } = await confirmations.confirmPassword(input, {
+      ...seen[0],
+      password: PW,
+    })
     await fixture.kit.authentication.withCurrent(input, (context) =>
-      confirmations.consume(context, Object.assign(new Transfer(), next))
+      confirmations.consume(
+        context,
+        Object.assign(new Transfer(), { confirmationId: nextConfirmationId })
+      )
     )
     assert.deepEqual(reads, { operation: 3, scope: 3, intent: 3 })
     assert.deepEqual(seen[5], seen[0])
