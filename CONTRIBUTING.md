@@ -1,0 +1,77 @@
+# Contributing
+
+## Before you start
+
+- For a bug, open an issue with a reproduction first, unless the fix is a one-line change.
+- For a new feature or a behaviour change, open an issue to agree on the shape before writing code.
+  This package keeps a small public surface on purpose.
+- Report security problems privately, as described in [SECURITY.md](SECURITY.md). Do not open a
+  public issue.
+
+## Project principles
+
+Every change follows these.
+
+- **Built for everyone who uses AdonisJS.** Follow the open-source AdonisJS packages and starter
+  kits for names, shapes and behaviour. Match AdonisJS Plus only where that costs nothing; Plus
+  compatibility is not a goal and never outweighs consistency for open-source users.
+- **The application owns its language.** Do what the official AdonisJS packages do: look up
+  user-facing text through `@adonisjs/i18n` when the application uses it, with English as the
+  fallback. No locale detection, no package language setting, and no translations or loader
+  shipped in the package.
+
+## Local setup
+
+You need Node.js 24 and pnpm. The repository pins Node 24 in `.nvmrc`; `better-sqlite3` is compiled
+against it and `pnpm check:changed` refuses other majors.
+
+```sh
+nvm use
+pnpm install
+pnpm quick:test
+```
+
+## Checks
+
+Run the repository scripts, not the bare tools. They carry the flags used by CI.
+
+| Script               | What it does                                                         |
+| -------------------- | -------------------------------------------------------------------- |
+| `pnpm format:check`  | Checks formatting on tracked files                                   |
+| `pnpm lint`          | Runs ESLint with the AdonisJS config (`--max-warnings 0`)            |
+| `pnpm typecheck`     | Runs TypeScript without emitting                                     |
+| `pnpm quick:test`    | Runs the Japa suite against SQLite                                   |
+| `pnpm test`          | Runs `pnpm lint` and `pnpm quick:test` with coverage thresholds      |
+| `pnpm check:changed` | Runs format, lint, typecheck and the tests selected by your changes  |
+| `pnpm build`         | Runs `pnpm lint`, compiles to `build/`, emits types and copies stubs |
+| `pnpm release`       | Runs the full release verification checks                            |
+
+## Code layout
+
+- `src/` holds the confirmation service, configuration helper, errors, intent hashing and types.
+- `providers/` holds the AdonisJS provider and `services/` the container service proxy.
+- `stubs/` holds the generated config and migration stubs, wired by `configure.ts`.
+- `tests/` mirrors the source; shared fixtures live in `tests/helpers/`.
+- `bin/` holds package scripts and helpers used only by those scripts.
+- `user-stories/` holds the source-reviewed capability catalogue.
+
+## Pull requests
+
+- Keep each pull request to one change.
+- Add or update tests. A bug fix should include a test that fails without the fix.
+- Update `README.md` and add a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when
+  behaviour visible to users changes.
+- Error `code` values are public API. Changing or removing one needs a breaking entry in
+  [CHANGELOG.md](CHANGELOG.md).
+- Write commit messages in the imperative mood, describing the change.
+
+## Spelling
+
+Prose is British English ("behaviour", "authorisation", "normalise", "catalogue"), and the
+framework is "AdonisJS", never "Adonis". This covers `README.md`, this file, `user-stories/`, new
+comments and changelog entries. Identifiers, configuration keys, file names, error codes, quoted
+framework/HTTP names, code samples and published changelog entries keep their existing spelling.
+
+## Code of conduct
+
+Everyone taking part in this project follows the [code of conduct](CODE_OF_CONDUCT.md).

@@ -241,11 +241,12 @@ export class PasswordConfirmations {
     // The window runs from the check itself, not from the limiter reset that follows it.
     const verifiedAt = this.#readNow()
     if (this.#throttle) {
-      // A correct password resets the budget. No block can exist here: arming one takes `requests`
-      // completed failures, and this check held one of the `requests` slots.
+      // A correct password resets the budget and clears any block that concurrent wrong passwords
+      // may have armed while a slow verification outlasted the counting window.
       await Promise.all([
         this.#throttle.delete(throttleKeys.attemptKey),
         this.#throttle.delete(throttleKeys.failureKey),
+        this.#throttle.delete(throttleKeys.blockKey),
       ])
     }
 
@@ -262,7 +263,7 @@ export class PasswordConfirmations {
       const revision = await context.readCredentialRevision()
       await context.trx
         .from(this.#config.table)
-        .where('sign_in_id', signInId)
+        .where('account_session_id', signInId)
         .where((query) => {
           query.where('expires_at', '<=', issuedAt).orWhereNotNull('consumed_at')
         })
@@ -271,7 +272,7 @@ export class PasswordConfirmations {
       await context.trx.table(this.#config.table).insert({
         id: confirmationId,
         user_id: context.account.id,
-        sign_in_id: signInId,
+        account_session_id: signInId,
         credential_revision: revision,
         operation: binding.operation,
         scope: binding.scope,
@@ -318,7 +319,7 @@ export class PasswordConfirmations {
       .where({
         id: request.confirmationId,
         user_id: context.account.id,
-        sign_in_id: signInId,
+        account_session_id: signInId,
         operation: binding.operation,
         scope: binding.scope,
         intent_hash: binding.intentHash,

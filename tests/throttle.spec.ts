@@ -624,4 +624,47 @@ test.group('Wrong-password throttling', (group) => {
       'resolved'
     )
   })
+
+  test('a slow valid password clears a block armed after the counting window lapsed', async ({
+    assert,
+  }) => {
+    const hash = await fixture.app.container.make('hash')
+    const validGate = Promise.withResolvers<void>()
+    const validHashing = makeLimiterEntry()
+    let holdFirstValid = true
+    const confirmations = fixture.makePasswordConfirmations({
+      throttle: { requests: 1, duration: '1s', blockDuration: '20 minutes' },
+      verifyPassword: async (hashed, password) => {
+        if (password === PW && holdFirstValid) {
+          holdFirstValid = false
+          validHashing.markArrival()
+          await validGate.promise
+        }
+        return hash.verify(hashed, password)
+      },
+    })
+    const { input } = await signInTestUser()
+    const slowValid = readCallResult(
+      confirmations.confirmPassword(input, { ...request, password: PW })
+    )
+    await validHashing.reached
+    // Let the 1 s counting window expire while the valid password check is still in flight.
+    await new Promise((resolve) => setTimeout(resolve, 1_200))
+    // A concurrent wrong password in the fresh window arms blockKey for 20 minutes.
+    assert.equal(
+      await readCallResult(confirmations.confirmPassword(input, { ...request, password: 'nope' })),
+      'E_PASSWORD_CONFIRMATION_DENIED'
+    )
+    assert.equal(
+      await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
+      'E_PASSWORD_CONFIRMATION_THROTTLED'
+    )
+    // Completing the slow valid password must clear blockKey alongside attemptKey and failureKey.
+    validGate.resolve()
+    assert.equal(await slowValid, 'resolved')
+    assert.equal(
+      await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
+      'resolved'
+    )
+  })
 })

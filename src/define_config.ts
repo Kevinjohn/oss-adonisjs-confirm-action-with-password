@@ -42,7 +42,11 @@ function resolveThrottle(throttle: PasswordConfirmationsConfig['throttle']) {
   ) {
     throw invalidConfig('throttle must be an object or false')
   }
-  const resolved = { requests: 5, duration: '1 minute', blockDuration: '20 minutes', ...throttle }
+  const resolved = {
+    requests: throttle?.requests === undefined ? 5 : throttle.requests,
+    duration: throttle?.duration === undefined ? '1 minute' : throttle.duration,
+    blockDuration: throttle?.blockDuration === undefined ? '20 minutes' : throttle.blockDuration,
+  }
   if (!Number.isSafeInteger(resolved.requests) || resolved.requests < 1) {
     throw invalidConfig('throttle.requests must be a positive integer')
   }
@@ -102,8 +106,8 @@ export function defineConfig(
     windowMs,
     table,
     usersTable,
-    readPasswordHash: config.readPasswordHash,
-    verifyPassword: config.verifyPassword,
+    readPasswordHash: config.readPasswordHash ?? undefined,
+    verifyPassword: config.verifyPassword ?? undefined,
     authorize: config.authorize ?? undefined,
     throttle: resolveThrottle(config.throttle),
   }
