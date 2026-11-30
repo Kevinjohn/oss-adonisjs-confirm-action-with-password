@@ -127,12 +127,13 @@ Match exceptions via `instanceof errors.<CODE>` from
 
 ## Where to go next
 
-- **User stories**: [user-stories/README.md](user-stories/README.md) — source-reviewed confirmation
+- **User stories**: [user-stories/README.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.8.0/user-stories/README.md) — source-reviewed confirmation
   flows, invalidation rules and Mermaid diagrams.
-- **Design & contracts**: [DECISIONS.md](DECISIONS.md) — configuration options, provider callback
+- **Design & contracts**: [DECISIONS.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.8.0/DECISIONS.md) — configuration options, provider callback
   registration, custom hash verifiers and Account Kit coupling notes.
-- **Project files**: [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md),
-  [SECURITY.md](SECURITY.md).
+- **Project files**: [CHANGELOG.md](CHANGELOG.md),
+  [CONTRIBUTING.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.8.0/CONTRIBUTING.md),
+  [SECURITY.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.8.0/SECURITY.md).
 
 ## License
 
