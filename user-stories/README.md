@@ -1,6 +1,6 @@
 # User story catalogue
 
-Source reviewed against `1d395da718343012cd29c1864fe0c3ce7dec2e66` (0.4.1), with Account Kit 0.6.1 pinned by the package. The catalogue covers account-holder, host and release-maintainer journeys. Test links identify executable evidence.
+Source reviewed against `feea0995cfac7db78fe30443b64cd3a952d87af9` (0.8.0), with Account Kit 0.12.0 pinned by the package. The catalogue covers account-holder, host and release-maintainer journeys. Test and example links identify evidence locations and remain outside the source review.
 
 ## Index
 
@@ -15,6 +15,7 @@ Source reviewed against `1d395da718343012cd29c1864fe0c3ce7dec2e66` (0.4.1), with
 | [US-CONFIRM-07](US-CONFIRM-07-upgrade-confirmation-storage.md) | Upgrade existing confirmation storage               | Operator |
 | [US-CONFIRM-08](US-CONFIRM-08-verify-release-archive.md)       | Verify and release the candidate archive            | Operator |
 | [US-CONFIRM-09](US-CONFIRM-09-register-authorization.md)       | Configure operation authorisation                   | Operator |
+| [US-CONFIRM-10](US-CONFIRM-10-fake-confirmations.md)           | Override confirmation service members in a test     | Current  |
 
 ## Files
 

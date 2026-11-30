@@ -3,7 +3,7 @@
 As an application operator, I want to install the provider and storage so that confirmation operations can run with their Account Kit dependencies.
 
 **Status:** Operator.
-**Access:** Application operator configures Account Kit first, using Assembler for codemods, registers package provider and runs migrations. Configure does not detect the session store; the application needs a server-side session store for the sign-out guarantee ([US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md), [README requirements](../README.md#requirements)).
+**Access:** Application operator configures Account Kit first, using Assembler for codemods, registers package provider and runs migrations. Configure does not detect the session store; the application needs a server-side session store for the sign-out guarantee ([US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md), [README requirements](../README.md#supported-adonisjs-versions)).
 **Entry:** `node ace configure @kevinjohn/adonisjs-confirm-action-with-password`.
 **Documentation:** [Install](../README.md#install)
 **Source:** [`configure`](../configure.ts)
@@ -32,12 +32,14 @@ As an application operator, I want to install the provider and storage so that c
 | `authorize`        | Callback               | Optional; receives context and `{ operation, scope, intent }` only; optional here when registered from a host provider. The service allows by default when both sources omit it. See [US-CONFIRM-09](US-CONFIRM-09-register-authorization.md). |
 | `throttle`         | Object or `false`      | Optional; defaults 5 `requests`, `duration` `'1 minute'`, `blockDuration` `'20 minutes'`; `requests` must be a positive safe integer and each duration must parse to a positive safe-integer number of seconds; `false` turns it off.          |
 
-- `defineConfig` refuses wrong JavaScript types when the config loads, with `InvalidArgumentsException` naming the key: a config that is not an object, table names that are not strings, callbacks that are not functions and a `throttle` that is neither an object nor `false`. An absent (`undefined` or `null`) option takes its default when the config sets one. A missing `authorize` stays unset during config validation. A duration that fails to parse keeps the parser's error as `cause`. [Config validation](../src/define_config.ts) · [Spec](../tests/define_config.spec.ts)
+- `defineConfig` refuses wrong JavaScript types when the config loads, with `InvalidArgumentsException` naming the key: a config that is not an object, table names that are not strings, callbacks that are not functions and a `throttle` that is neither an object nor `false`. Top-level `undefined` and `null` use the option defaults where supplied. Within the throttle object, omitted or `undefined` fields use their defaults and `null` fields fail validation. A missing `authorize` stays unset during config validation. A duration that fails to parse keeps the parser's error as `cause`. [Config validation](../src/define_config.ts) · [Spec](../tests/define_config.spec.ts)
 - Throttling needs `@adonisjs/limiter` registered unless `throttle` is `false`; otherwise constructing the service fails with `RuntimeException`. The provider refuses a config object without `windowMs` before resolving the authorization loader.
 - The provider binds the package service to Account Kit, Lucid and application hash/limiter dependencies. `windowMs` exposes the resolved window in milliseconds. Direct construction takes the dependencies in the public type, including a fallback verifier and optional clock. HTTP routes, origin checks and response mapping remain host-owned.
 - Custom `readPasswordHash` and `authorize` callbacks use only their supplied transaction and avoid side effects: Account Kit may retry them. Authorisation treats the intent as read-only.
 
 - A host using string user IDs can add its own foreign key and cascade rules for resource scope. The host compatibility fixture checks isolation across scopes and continued spending on the surviving scope. The package leaves resource ownership and authorisation to the host. [Host compatibility](../tests/host_compatibility.spec.ts)
+
+- A fresh migration uses `account_session_id`. See [US-CONFIRM-07](US-CONFIRM-07-upgrade-confirmation-storage.md) before deploying against a table using `sign_in_id`.
 
 ## User flow
 
@@ -77,7 +79,7 @@ flowchart TD
     P --> E
     M --> E["Register provider"]
     E --> F{"At app configuration load, defineConfig validates option types, window, identifiers and throttle?"}
-    F -->|No| G2
+    F -->|No| G1["InvalidArgumentsException; config load fails"]
     F -->|Yes| G{"Config has windowMs on singleton resolution?"}
     G -->|No| G2["RuntimeException; service not constructed"]
     G -->|Yes| R3["Resolve authorisation configuration as in US-CONFIRM-09"]

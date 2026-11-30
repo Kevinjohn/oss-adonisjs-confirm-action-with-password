@@ -3,16 +3,16 @@
 As a signed-in account holder, I want to know when I can try my password again so that I can complete the protected operation after the block expires.
 
 **Status:** Current.
-**Access:** The host uses the package limiter and exposes an exception handler.
+**Access:** The host uses the package limiter and AdonisJS exception handling.
 **Entry:** Retry the host confirmation request after a 429 response.
-**Documentation:** [Package guide](../README.md)
-**Source:** [Implementation](../src/password_confirmations.ts)
+**Documentation:** [Package errors and custom rendering](../README.md#errors)
+**Source:** [Limiter and verification](../src/password_confirmations.ts), [throttle exception](../src/errors.ts).
 **Coverage:** [Regression evidence](../tests/throttle.spec.ts)
 
 ## Acceptance criteria
 
 - Issuance reserves an account-wide slot before running a password hash. Parallel checks and multiple sign-ins share the budget when they use the same limiter store. Hosts sharing a limiter store also share blocks across app instances; memory stores have separate per-process budgets. Another account keeps its own budget. [Database limiter fixtures](../tests/host_compatibility.spec.ts)
-- In-flight reservations can exhaust the budget before any wrong password completes. Completed wrong passwords count towards the block. Throttled retries leave the existing deadline intact. A correct password resets the attempt and failure counts. A verifier exception refunds its reservation. If refund also fails, an AggregateError carries both causes.
+- In-flight reservations can exhaust the budget before any wrong password completes. Completed wrong passwords count towards the block. Throttled retries leave the existing deadline intact. A correct password clears the attempt, failure and block keys. A verifier exception refunds its reservation. If refund also fails, an AggregateError carries both causes.
 - The exception exposes `retryAfterSeconds`. The exception sets the HTTP `Retry-After` header and renders the negotiated response. A timed retry still requires a current sign-in, permission and the right password. With `throttle: false` the host owns its throttle rules.
 
 ## User flow
@@ -30,13 +30,15 @@ flowchart TD
 
 ## Code flow
 
-Scope: package limiter-enabled path after the first `withCurrent` stage. The exception hands off to the [host exception handler](../README.md#errors), and a correct password resumes [issuance at stage two](US-CONFIRM-01-issue-confirmation.md#code-flow).
+Scope: package limiter-enabled path after the first `withCurrent` stage. The package exception handles the default AdonisJS HTTP response. A [host override](../README.md#errors) can set the header and render its own response. A correct password resumes [issuance at stage two](US-CONFIRM-01-issue-confirmation.md#code-flow).
 
 ```mermaid
 flowchart TD
     A["confirmPassword: build account throttle keys"] --> B{"reserveAttempt: active block or exhausted budget?"}
     B -->|Yes| C["Throw E_PASSWORD_CONFIRMATION_THROTTLED"]
-    C --> D["Hand off retryAfterSeconds to host exception handler"]
+    C --> V{"Handling a default HTTP response?"}
+    V -->|Yes| D["PasswordConfirmationThrottledException.handle sets Retry-After and renders negotiated 429"]
+    V -->|Host override or non-HTTP| W["Caller can read retryAfterSeconds"]
     B -->|Limiter fault| L["Propagate limiter error"]
     B -->|No, reserved| E{"Password verification outcome?"}
     E -->|Wrong| F{"recordPasswordFailure reaches requests?"}
@@ -44,7 +46,7 @@ flowchart TD
     G --> H["Throw E_PASSWORD_CONFIRMATION_DENIED"]
     F -->|No| H
     E -->|Throws| I["Refund attempt; rethrow, or AggregateError if refund fails"]
-    E -->|Correct| J["Record verifiedAt; reset attempt and failure counts"]
+    E -->|Correct| J["Record verifiedAt; clear attempt, failure and block keys"]
     J -->|Reset succeeds| K["Continue stage 2 issuance checks"]
     F -->|Limiter fault| L
     G -->|Limiter fault| L

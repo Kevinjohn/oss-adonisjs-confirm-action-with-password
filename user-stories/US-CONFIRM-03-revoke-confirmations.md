@@ -3,10 +3,10 @@
 As an account holder, I want confirmations tied to my current sign-in and credential revision so that account security changes invalidate earlier proof.
 
 **Status:** Current; invalidation follows Account Kit lifecycle changes.
-**Access:** Current registered sign-in and unchanged credential revision are required at spend. Account Kit owns session expiry, revocation and credential updates. The sign-out guarantee needs a server-side session store, because the cookie store keeps a copied session alive ([US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md), [README requirements](../README.md#requirements)).
+**Access:** Current registered sign-in and unchanged credential revision are required at spend. Account Kit owns session expiry, revocation and credential updates. The sign-out guarantee needs a server-side session store, because the cookie store keeps a copied session alive ([US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md), [README requirements](../README.md#supported-adonisjs-versions)).
 **Entry:** No separate control. The host observes refusal on the next protected operation; Account Kit lifecycle operations trigger invalidation.
 **Documentation:** [README confirmation lifecycle](../README.md#what-ends-a-confirmation)
-**Source:** [`consume`](../src/password_confirmations.ts), [Account Kit compatibility tests](../tests/revocation.spec.ts)
+**Source:** [`consume`](../src/password_confirmations.ts), [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/3f6802b2079ab50b80502110c4475063e5e3d806/src/authentication.ts#L55-L93)
 **Coverage:** [`tests/revocation.spec.ts`](../tests/revocation.spec.ts)
 
 ## Acceptance criteria
@@ -15,7 +15,7 @@ As an account holder, I want confirmations tied to my current sign-in and creden
 - Spending requires the live credential revision and same live sign-in; otherwise the service refuses before or during confirmation consumption. Recover with an eligible sign-in, then fresh password confirmation; a deleted account cannot issue new proof.
 - Social unlink and registration claim share Kit invalidation paths but are called out as not directly driven by tests in the README.
 
-- A custom guard passes the current account input on sign-out and the previous session handle on replacement. Omitting them can leave a live registry row and its proof until expiry or revision change. The single-connection SQLite fixture also exercises a spend that starts before revocation and commits first. [Host guard contract](../README.md#what-ends-a-confirmation)
+- A custom guard passes the current account input to `authentication.revokeCredential` on sign-out and the previous session handle on replacement. Omitting them can leave a live registry row and its proof until expiry or revision change. The single-connection SQLite fixture also exercises a spend that starts before revocation and commits first. [Host guard contract](../README.md#what-ends-a-confirmation)
 
 ## User flow
 
@@ -31,7 +31,7 @@ flowchart TD
 
 ## Code flow
 
-Scope: confirm refusal through the [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/49661fa8f6b8d6d9906896ee2e952f8cb606ddde/src/authentication.ts#L327-L340) or the package spend condition. The [Account Kit lifecycle contract](../README.md#what-ends-a-confirmation) and linked tests identify the invalidation triggers.
+Scope: confirm refusal through the [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/3f6802b2079ab50b80502110c4475063e5e3d806/src/authentication.ts#L55-L93) or the package spend condition. The [Account Kit lifecycle contract](../README.md#what-ends-a-confirmation) and linked tests identify the invalidation triggers.
 
 ```mermaid
 flowchart TD

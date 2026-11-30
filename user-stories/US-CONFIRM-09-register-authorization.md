@@ -22,7 +22,7 @@ As a host application developer, I want to provide the service with an authoriza
 flowchart TD
     A["Choose where to supply the operation policy"] --> B{"Load policy from config or a host provider?"}
     B -->|Config| C["Set authorize in the package config"]
-    B -->|Provider| D["Remove generated authorize and register loader before service use"]
+    B -->|Provider| D["Register loader before service use"]
     C --> E{"Service resolves with the chosen policy?"}
     D --> E
     E -->|configuration or loader error| F["Correct registration, provider order or callback and restart"]
@@ -39,6 +39,7 @@ flowchart TD
     A["PasswordConfirmationsProvider.register binds authorization and service singletons"] --> B{"Host provider supplies a loader?"}
     B -->|Yes| C["Host boot resolves PasswordConfirmationAuthorization; calls register"]
     C -->|Second or late registration| X["Throw RuntimeException"]
+    C -->|Loader is not a function| X1["Throw InvalidArgumentsException"]
     C -->|Accepted| D["Store loader"]
     D --> E["First PasswordConfirmations resolution checks config.windowMs"]
     B -->|No| E
@@ -46,10 +47,11 @@ flowchart TD
     E -->|Present| F["Authorization.resolve runs and caches optional loader"]
     F -->|Loader rejects| Y["Propagate loader error"]
     F -->|Resolves| G{"Check loader result, treating null and undefined as absent"}
-    G -->|Non-function value other than null or undefined, or callbacks in both sources| X
-    G -->|Valid loaded callback or absent| H["Resolve dependencies; construct service with config.authorize or loaded callback"]
+    G -->|Non-function value other than null or undefined| X1["Throw InvalidArgumentsException"]
+    G -->|Callbacks in both sources| X
+    G -->|Valid single callback or absent| H["Resolve dependencies; construct service with config.authorize or loaded callback"]
     H -->|Dependency or construction error| Z["Service resolution rejects"]
-    H -->|Success| I["Return PasswordConfirmations for issuance and spending"]
+    H -->|Success| I["Wrap and return PasswordConfirmations manager for issuance and spending"]
 ```
 
 **Code references:** [Provider merge](../providers/password_confirmations_provider.ts#L32), [authorization](../src/authorization.ts#L33), [config stub](../stubs/config/password_confirmations.stub), [permission check](../src/password_confirmations.ts#L93).
