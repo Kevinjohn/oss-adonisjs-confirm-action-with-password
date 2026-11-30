@@ -13,7 +13,7 @@ protected change. It proves recent password confirmation, not permission to acce
 
 ## Install
 
-Install and configure [Account Kit 0.11.0](https://github.com/Kevinjohn/oss-adonisjs-account-kit/releases/tag/v0.11.0)
+Install and configure [Account Kit 0.12.0](https://github.com/Kevinjohn/oss-adonisjs-account-kit/releases/tag/v0.12.0)
 first, with session authentication and `sessionManagement` enabled. Install `@adonisjs/assembler` 8.x as a
 host development dependency.
 
@@ -384,19 +384,19 @@ confirm again, and the orphan expires on its own. Every other error rolled back.
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | AdonisJS      | 7.x                                                                                                                                  |
 | Node.js       | 24 or later                                                                                                                          |
-| Account Kit   | `0.11.0`                                                                                                                             |
+| Account Kit   | `0.12.0`                                                                                                                             |
 | Sign-in       | Account Kit `authentication.strategy: 'session'` with `sessionManagement` enabled; access tokens give no sign-in row and are refused |
 | Session store | server-side (memory in tests, database or Redis); the cookie store keeps a copied session alive after sign-out                       |
 | Assembler     | `@adonisjs/assembler` 8.x in the host's development dependencies for the configure codemods                                          |
 | Limiter store | shared (database or Redis) when the app runs more than one process; the memory store counts per process                              |
 | Database      | SQLite (tested). PostgreSQL is expected to work but is untested                                                                      |
 
-The supported Account Kit dependency is the published `0.11.0` archive. Compatibility with
+The supported Account Kit dependency is the published `0.12.0` archive. Compatibility with
 Account Kit’s unreleased branch has not been established.
 
 ## What ends a confirmation
 
-Every Account Kit 0.11.0 path below is tested to kill an outstanding confirmation, and a spend already in
+Every Account Kit 0.12.0 path below is tested to kill an outstanding confirmation, and a spend already in
 progress commits before the revocation acquires its connection in the single-connection SQLite fixture:
 password change (keeping or ending this sign-in), password reset, sign-out, `sessions.revoke`,
 `revokeOthers`, `revokeAll`, `changeRestriction`, a completed email change, account deletion,

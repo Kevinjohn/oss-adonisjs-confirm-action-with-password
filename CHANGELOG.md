@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require `@kevinjohn/adonisjs-account-kit` `0.12.0`.
+
 ## 0.7.0 - 2026-11-29
 
 - Require `@kevinjohn/adonisjs-account-kit` `0.11.0`. Custom session guards call
