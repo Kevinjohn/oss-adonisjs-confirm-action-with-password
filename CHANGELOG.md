@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.0 - 2026-11-30
+
 - Require `@kevinjohn/adonisjs-account-kit` `0.12.0`.
 - Add the `@kevinjohn/adonisjs-confirm-action-with-password/testing` entrypoint exporting
   `fakePasswordConfirmations`, `PasswordConfirmationsFake`, and `PasswordConfirmationsOverrides`

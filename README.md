@@ -26,17 +26,17 @@ would install the package and run its configure hook. This package is distribute
 release archive, so install the archive and run the hook in two steps.
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.7.0/kevinjohn-adonisjs-confirm-action-with-password-0.7.0.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.8.0/kevinjohn-adonisjs-confirm-action-with-password-0.8.0.tgz
 node ace configure @kevinjohn/adonisjs-confirm-action-with-password   # --users-table, --user-id-type as for Account Kit
 ```
 
 Run `node ace migration:run` after both packages have been configured.
 
-For an existing installation, check the columns in your confirmations table before deploying 0.7.0.
+For an existing installation, check the columns in your confirmations table before deploying 0.8.0.
 
 - If the table has no `expires_at` column, apply the [0.2.0 schema upgrade](CHANGELOG.md#upgrade-the-confirmations-table-from-011) first.
   This upgrade clears existing confirmations, so users may be asked to confirm their password again.
-- If the table has an `action` column, apply the [0.7.0 schema upgrade](CHANGELOG.md#upgrade-the-confirmations-table-from-060)
+- If the table has an `action` column, apply the [0.8.0 schema upgrade](CHANGELOG.md#upgrade-the-confirmations-table-from-060)
   to rename it to `operation`. This is the only schema upgrade needed from 0.6.0.
 - If the table has a `sign_in_id` column, apply the [unreleased schema upgrade](CHANGELOG.md#upgrade-the-confirmations-table-from-070)
   to rename it to `account_session_id`.
@@ -103,7 +103,7 @@ validate the inputs and fill in defaults.
 
 ## User stories
 
-See the [user story catalogue](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.7.0/user-stories/README.md) for the source-reviewed capabilities and boundaries.
+See the [user story catalogue](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.8.0/user-stories/README.md) for the source-reviewed capabilities and boundaries.
 
 ## Usage
 
@@ -196,7 +196,7 @@ export default class PackageCallbacksProvider {
 ### Browser example
 
 The [secure-note cookbook](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/blob/v0.18.0/docs/cookbook/password-confirmation.md)
-shows the complete two-step journey with Account Kit 0.11.0 and Confirm Action with Password 0.7.0:
+shows the complete two-step journey with Account Kit 0.11.0 and Confirm Action with Password 0.8.0:
 [Hypermedia](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/tree/v0.18.0/apps/hypermedia),
 [Inertia React](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/tree/v0.18.0/apps/inertia-react)
 and [Inertia Vue](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/tree/v0.18.0/apps/inertia-vue).
