@@ -73,11 +73,18 @@ test.group('configure', () => {
       migration,
       `table.integer('user_id').unsigned().notNullable().references('id').inTable('users')`
     )
-    assert.include(migration, `.inTable('account_sessions').onDelete('CASCADE')`)
+    assert.include(
+      migration,
+      `table.integer('account_session_id').unsigned().notNullable().references('id').inTable('account_sessions').onDelete('CASCADE')`
+    )
     assert.include(migration, `protected tableName = 'password_confirmations'`)
     assert.include(migration, `table.index(['user_id'])`)
+    assert.include(migration, `table.index(['account_session_id'])`)
     assert.include(migration, `table.index(['consumed_at'])`)
-    assert.include(await fs.contents('config/password_confirmations.ts'), `window: '5m'`)
+    const generatedConfig = await fs.contents('config/password_confirmations.ts')
+    assert.include(generatedConfig, `window: '5m'`)
+    assert.include(generatedConfig, `// authorize: async () => true,`)
+    assert.notMatch(generatedConfig, /^\s*authorize:/m)
     const rc = await fs.contents('adonisrc.ts')
     assert.lengthOf(
       rc.match(/adonisjs-confirm-action-with-password\/password_confirmations_provider/g) ?? [],

@@ -1,5 +1,11 @@
 # @kevinjohn/adonisjs-confirm-action-with-password
 
+[![checks](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/actions/workflows/checks.yml)
+[![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933)](package.json)
+[![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
+
+> Pre-release. Installed from GitHub releases; not on npm.
+
 Ask for the password again before a sensitive operation (ownership transfer, import, bulk
 anonymisation) in AdonisJS 7 apps that sign in through
 [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit).
@@ -8,8 +14,6 @@ The user re-enters their password and gets a short-lived, single-use confirmatio
 request spends it. A confirmation is bound to the sign-in, the account's credential revision, the
 operation, the resource key and the exact request, and is spent in the same transaction as the
 protected change. It proves recent password confirmation, not permission to access the resource.
-
-> Pre-release. Installed from GitHub releases; not published to npm.
 
 ## Install
 
@@ -34,6 +38,8 @@ For an existing installation, check the columns in your confirmations table befo
   This upgrade clears existing confirmations, so users may be asked to confirm their password again.
 - If the table has an `action` column, apply the [0.7.0 schema upgrade](CHANGELOG.md#upgrade-the-confirmations-table-from-060)
   to rename it to `operation`. This is the only schema upgrade needed from 0.6.0.
+- If the table has a `sign_in_id` column, apply the [unreleased schema upgrade](CHANGELOG.md#upgrade-the-confirmations-table-from-070)
+  to rename it to `account_session_id`.
 
 ## What the configure hook changes
 
@@ -166,8 +172,8 @@ A config file that imports application services runs that code whenever the conf
 runs once, when `PasswordConfirmations` is first resolved. List your provider before any provider
 whose `boot()` resolves this service.
 
-The generated `config/password_confirmations.ts` already sets `authorize`; delete that line when you
-register `authorize` here.
+The generated `config/password_confirmations.ts` leaves `authorize` commented out, so registering
+a loader here works without editing the config file first.
 
 ```ts
 // providers/package_callbacks_provider.ts, listed in adonisrc.ts

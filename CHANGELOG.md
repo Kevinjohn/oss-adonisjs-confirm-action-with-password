@@ -6,6 +6,46 @@
   `fakePasswordConfirmations`, `PasswordConfirmationsFake`, and `PasswordConfirmationsOverrides`
   so tests can install scoped, disposable overrides on the container-managed confirmation service
   without breaking `services/main` or unoverridden methods.
+- **Breaking:** Rename the confirmations table column from `sign_in_id` to `account_session_id` to
+  match the `account_sessions` table it references. Apply the
+  [upgrade migration below](#upgrade-the-confirmations-table-from-070) when upgrading an existing
+  table.
+- Comment out `authorize` in the generated `config/password_confirmations.ts` stub so registering a
+  loader via `PasswordConfirmationAuthorization` works without deleting a line from the generated
+  config first.
+- Clear the throttle block key alongside the attempt and failure counters on a successful password
+  check, so a slow valid verification that outlasts the counting window cannot leave a newly armed
+  block behind.
+- Normalise `null` `readPasswordHash` and `verifyPassword` options to `undefined` in `defineConfig`,
+  and ignore `undefined` keys when merging `throttle` defaults so env-driven partial throttle
+  objects do not throw.
+
+### Upgrade the confirmations table from 0.7.0
+
+Create a new migration in your host application with a timestamp after the original confirmations
+migration. Set `tableName` to the configured `table` if you use a custom name. Run
+`node ace migration:run` as you deploy this release: the earlier release cannot issue or spend
+confirmations once the column is renamed, and this release cannot before it.
+
+```ts
+import { BaseSchema } from '@adonisjs/lucid/schema'
+
+export default class extends BaseSchema {
+  protected tableName = 'password_confirmations'
+
+  async up() {
+    this.schema.alterTable(this.tableName, (table) => {
+      table.renameColumn('sign_in_id', 'account_session_id')
+    })
+  }
+
+  async down() {
+    this.schema.alterTable(this.tableName, (table) => {
+      table.renameColumn('account_session_id', 'sign_in_id')
+    })
+  }
+}
+```
 
 ## 0.7.0 - 2026-11-29
 
