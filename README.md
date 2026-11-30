@@ -24,7 +24,7 @@ transaction as your write.
 - **Tight binding.** A confirmation cannot be replayed across sessions, after a password change or
   sign-out, for a different operation, for another resource, or with altered parameters.
 - **Atomic spend.** `withConfirmation()` spends the proof in the same transaction as your mutation.
-  If your callback throws, the spend rolls back with the write.
+  If your callback throws before commit, the spend rolls back with the write.
 - **Built-in brute-force throttling.** Reserves attempts atomically through `@adonisjs/limiter`
   before hashing (default: 5 failed checks per minute, then a 20-minute block).
 - **Non-blocking hash verification.** Reads the password hash under the Account Kit lock, verifies
@@ -88,8 +88,7 @@ already have an active `kit.authentication.withCurrent` transaction, call
 ## Key boundaries
 
 - **Not an authorisation check.** A confirmation proves recent password entry, not permission. Check
-  access in `config/password_confirmations.ts` (`authorize` callback — defaults to allow; only
-  literal `true` permits), in your `withConfirmation` callback, or both.
+  access with the [`authorize` callback](#authorisation), in your `withConfirmation` callback, or both.
 - **Protect the issuance route against cross-site POSTs.** Enforce `Sec-Fetch-Site` / `Origin`
   (for example with [Origin Guard](https://github.com/Kevinjohn/oss-adonisjs-origin-guard)) or CSRF
   tokens before calling `confirmPassword`.
@@ -98,6 +97,103 @@ already have an active `kit.authentication.withCurrent` transaction, call
 - **Session auth only.** Access tokens have no sign-in row and are refused with
   `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED`. Use a shared limiter store in multi-process
   deployments.
+
+## Configuration and host contracts
+
+Edit `config/password_confirmations.ts` after running the configure hook. Use `defineConfig` to
+validate options and fill in defaults.
+
+| Option                | Default or purpose                                                                                                                                                                                                     |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `window`              | `'5m'` from password verification to the spend deadline                                                                                                                                                                |
+| `table`, `usersTable` | `password_confirmations` and `users`. Keep them aligned with the migration.                                                                                                                                            |
+| `readPasswordHash`    | Reads `usersTable.password` through the Account Kit transaction.                                                                                                                                                       |
+| `verifyPassword`      | Uses the app's hash service. Supply the comparison used by your adapter if it differs.                                                                                                                                 |
+| `authorize`           | Allows by default. Supply a callback to check the requested operation and resource.                                                                                                                                    |
+| `throttle`            | Five wrong checks per account per minute, then a 20-minute block. Set `requests`, `duration` and `blockDuration` to tune it. With `false`, the host must reserve attempts before hashing using a shared limiter store. |
+
+The confirmation stores an expiry when issued, so changing `window` applies to new confirmations.
+The tuning durations for throttling accept strings such as `'1 minute'` or whole seconds. An
+invalid option passed to `defineConfig` throws `InvalidArgumentsException`. A missing or invalid
+service configuration throws `RuntimeException` when the service is resolved.
+
+### Custom password storage
+
+If Account Kit's SQL or Lucid users adapter uses a custom hash comparison, pass the same
+`(hashedPassword, password)` function as `verifyPassword`. A custom `UsersAdapter` that stores
+the hash elsewhere must also supply `readPasswordHash(userId, trx)`. Account Kit's adapter
+`verifyPassword(id, password, trx)` runs under lock, while the confirmation service reads the
+hash under lock and verifies it outside the transaction. Share the pure hash comparison between
+the two. The adapter must report `hasPassword: true` for the hash to be read.
+
+```ts
+// config/password_confirmations.ts
+import { defineConfig } from '@kevinjohn/adonisjs-confirm-action-with-password'
+import { verifyHash } from '#services/password_hashes'
+
+export default defineConfig({
+  readPasswordHash: async (userId, trx) => {
+    const credentials = await trx
+      .from('credentials')
+      .select('hash')
+      .where('user_id', userId)
+      .first()
+    return credentials?.hash ?? null
+  },
+  verifyPassword: verifyHash,
+})
+```
+
+Return `false` for a wrong password or malformed password input. A verifier exception is an
+infrastructure error and the service attempts to refund the limiter reservation. Route credential
+changes through Account Kit so the credential revision that binds a confirmation stays current.
+The packaged migration references `account_sessions.id` with `ON DELETE CASCADE`.
+
+### Authorisation
+
+Supply `authorize` in the config or register it from a provider. Only literal `true` permits an
+operation when a callback is supplied. The callback runs during the password snapshot, again when
+issuing the confirmation, and when spending it. Check the resource in `authorize`, in the
+protected callback, or in both. A protected callback that returns normally commits the spend
+even if its update changed no rows.
+
+Keep `authorize`, `readPasswordHash` and the protected callback on the supplied `trx`. SQLite
+may retry these callbacks, so send mail or make HTTP calls outside them. To call `consume`
+directly, pass the active context from `kit.authentication.withCurrent` inside its callback, and
+keep the protected write on that context's transaction.
+
+#### Registering callbacks from a provider
+
+To load `authorize` on first use, leave it unset in the generated config and register a loader in
+a host provider's `boot()`. The loader runs once when the confirmation service first resolves.
+Add the host provider to `adonisrc.ts` before any provider whose `boot()` resolves the service.
+Setting `authorize` in both places throws a `RuntimeException` on service resolution.
+
+```ts
+// providers/package_callbacks_provider.ts
+import type { ApplicationService } from '@adonisjs/core/types'
+import { PasswordConfirmationAuthorization } from '@kevinjohn/adonisjs-confirm-action-with-password'
+
+export default class PackageCallbacksProvider {
+  constructor(protected app: ApplicationService) {}
+
+  async boot() {
+    const authorization = await this.app.container.make(PasswordConfirmationAuthorization)
+    authorization.register(async () => {
+      const { authorizePasswordConfirmation } = await import('#services/password_confirmation')
+      return authorizePasswordConfirmation
+    })
+  }
+}
+```
+
+### What the intent binds
+
+The service hashes canonical JSON from `operation`, `scope` and `intent`. Validate and normalise
+the input before each call, and keep it read-only in your callbacks. Plain objects bind their own
+enumerable string keys, arrays bind their elements, and `-0` and `0` bind the same. Use a string
+when the sign matters. Bind small values such as IDs, amounts or the digest of a bulk operation.
+Hashing is synchronous and a spend checks the hash in the Account Kit transaction.
 
 ## Errors
 
@@ -114,23 +210,34 @@ Match exceptions via `instanceof errors.<CODE>` from
 | `E_PASSWORD_CONFIRMATION_INVALID_REQUEST`           | 400    | Malformed `operation`, `scope` or non-JSON `intent`          |
 | `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED` | 500    | Missing Account Kit session row                              |
 
+Account Kit's `E_ACCOUNT_KIT_POST_COMMIT` (`error.committed === true`) passes through. It means
+an Account Kit transaction committed before a post-commit callback failed. Recovery depends on
+which stage was reached:
+
+- **Password snapshot.** No confirmation exists from this request because verification and
+  issuance have yet to run.
+- **Issuance.** A confirmation may have been saved without returning its ID. Ask the user to
+  confirm again. Any unreachable proof expires on its own.
+- **Spend.** The protected write and spend may have committed. Check persisted state before
+  asking for a new confirmation or repeating the operation. The same rule applies when you use
+  `consume` inside your own `withCurrent` transaction.
+
 ## Companion ecosystem
 
-| Package                                                                          | Role                                                                                                                                                                         |
-| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit)             | Core account lifecycle (required peer `0.12.0`)                                                                                                                              |
-| [Account Admission](https://github.com/Kevinjohn/oss-adonisjs-account-admission) | Domain allowlists, invitation evidence and approval queues                                                                                                                   |
-| [Access Control](https://github.com/Kevinjohn/oss-adonisjs-access-control)       | Team memberships, ranked roles and Bouncer abilities                                                                                                                         |
-| **Confirm Action with Password**                                                 | Step-up password confirmation (this package)                                                                                                                                 |
-| [Masquerade](https://github.com/Kevinjohn/oss-adonisjs-masquerade)               | Time-bounded support impersonation                                                                                                                                           |
-| [Starter Examples](https://github.com/Kevinjohn/oss-adonisjs-starter-examples)   | Full browser journey in the [password confirmation cookbook](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/blob/v0.18.0/docs/cookbook/password-confirmation.md) |
+| Package                                                                          | Role                                                                                                                                                                               |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit)             | Core account lifecycle (required peer `0.12.0`)                                                                                                                                    |
+| [Account Admission](https://github.com/Kevinjohn/oss-adonisjs-account-admission) | Domain allowlists, invitation evidence and approval queues                                                                                                                         |
+| [Access Control](https://github.com/Kevinjohn/oss-adonisjs-access-control)       | Team memberships, ranked roles and Bouncer abilities                                                                                                                               |
+| **Confirm Action with Password**                                                 | Step-up password confirmation (this package)                                                                                                                                       |
+| [Masquerade](https://github.com/Kevinjohn/oss-adonisjs-masquerade)               | Time-bounded support impersonation                                                                                                                                                 |
+| [Starter Examples](https://github.com/Kevinjohn/oss-adonisjs-starter-examples)   | Historical browser journey in the [password confirmation cookbook](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/blob/v0.18.0/docs/cookbook/password-confirmation.md) |
 
 ## Where to go next
 
 - **User stories**: [user-stories/README.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.8.0/user-stories/README.md) — source-reviewed confirmation
   flows, invalidation rules and Mermaid diagrams.
-- **Design & contracts**: [DECISIONS.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.8.0/DECISIONS.md) — configuration options, provider callback
-  registration, custom hash verifiers and Account Kit coupling notes.
+- **Host integration**: [configuration and host contracts](#configuration-and-host-contracts).
 - **Project files**: [CHANGELOG.md](CHANGELOG.md),
   [CONTRIBUTING.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.8.0/CONTRIBUTING.md),
   [SECURITY.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.8.0/SECURITY.md).
