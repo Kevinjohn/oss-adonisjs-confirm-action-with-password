@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-01
+
+### Changed
+
+- **Breaking:** Require Account Kit 0.14.0 exactly. Upgrade the two packages together.
+- Update the runnable Starter Examples links to v0.19.0.
+
 ## 0.9.0 - 2026-11-30
 
 - **Breaking:** Require `@kevinjohn/adonisjs-account-kit` `0.13.0`.
