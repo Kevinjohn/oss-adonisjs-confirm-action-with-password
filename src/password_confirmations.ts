@@ -216,9 +216,9 @@ export class PasswordConfirmations {
       }
 
       // Available time is rounded up to seconds. If the bucket already existed, refund only
-      // before its earliest possible expiry. A fresh bucket starts with the full duration.
+      // before its earliest possible expiry. A new bucket began after the initial read started.
       const refundDeadline = (availableIn: number) =>
-        checkedAt + (budget ? availableIn - 1 : limiter.duration) * 1000
+        checkedAt + (budget ? availableIn - 1 : availableIn) * 1000
 
       // Consume is still the atomic admission check if a different process filled the budget
       // between the read and the write.
