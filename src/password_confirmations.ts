@@ -10,6 +10,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { RuntimeException } from '@adonisjs/core/exceptions'
 import type { Database } from '@adonisjs/lucid/database'
+import type { DatabaseQueryBuilderContract } from '@adonisjs/lucid/types/querybuilder'
 import { errors as limiterErrors } from '@adonisjs/limiter'
 import type { Limiter } from '@adonisjs/limiter'
 import type { CurrentAccountInput, Trx, UserId } from '@kevinjohn/adonisjs-account-kit/types'
@@ -28,10 +29,36 @@ import type {
   KitContext,
   ConfirmationRequest,
   ConfirmPasswordRequest,
+  ConfirmationThrottle,
   ResolvedPasswordConfirmationsConfig,
   ConsumeRequest,
   PasswordConfirmationsDependencies,
 } from './types.ts'
+
+type ThrottleKeys = { attemptKey: string; failureKey: string; blockKey: string }
+
+type Throttle =
+  { state: 'disabled' } | { state: 'enabled'; limiter: Limiter; config: ConfirmationThrottle }
+
+type ThrottleReservation =
+  | { state: 'disabled' }
+  | {
+      state: 'open'
+      keys: ThrottleKeys
+      refundableUntil: number
+      throttle: Extract<Throttle, { state: 'enabled' }>
+    }
+
+type ThrottleAdmission =
+  | ThrottleReservation
+  | { state: 'burst_saturated'; retryAfterSeconds: number }
+  | { state: 'blocked'; retryAfterSeconds: number }
+
+type ConfirmationRows = { state: 'spendable'; now: number } | { state: 'prunable'; now: number }
+
+type Issuance =
+  | { state: 'stale' }
+  | { state: 'issuable'; verifiedAt: number; issuedAt: number; expiresAt: number }
 
 function snapshotCurrentAccount(input: CurrentAccountInput): CurrentAccountInput {
   return {
@@ -80,7 +107,8 @@ export class PasswordConfirmations {
   readonly #authorize?: AuthorizeConfirmation
   readonly #verifyPassword: PasswordConfirmationsDependencies['verifyPassword']
   readonly #readNow: () => number
-  readonly #throttle?: Limiter
+  readonly #throttle: Throttle
+  readonly #throttleTransitions = new Map<string, Promise<void>>()
 
   constructor(dependencies: PasswordConfirmationsDependencies) {
     const { authorization, authorize } = dependencies.config
@@ -102,19 +130,24 @@ export class PasswordConfirmations {
     this.#verifyPassword = dependencies.config.verifyPassword ?? dependencies.verifyPassword
     this.#readNow = dependencies.now ?? Date.now
     const throttle = dependencies.config.throttle
-    if (throttle) {
-      if (!dependencies.limiter) {
-        throw new RuntimeException(
-          'Invalid config/password_confirmations.ts: throttle needs @adonisjs/limiter; register its provider or set throttle: false'
-        )
-      }
-      // No blockDuration here: the store would block again each time a throttled retry crosses the
-      // limit, extending the block for as long as the user keeps trying. #recordPasswordFailure is the only
-      // place a block starts, after a wrong password.
-      this.#throttle = dependencies.limiter.use({
+    if (!throttle) {
+      this.#throttle = { state: 'disabled' }
+      return
+    }
+    if (!dependencies.limiter) {
+      throw new RuntimeException(
+        'Invalid config/password_confirmations.ts: throttle needs @adonisjs/limiter; register its provider or set throttle: false'
+      )
+    }
+    // Only completed wrong passwords arm a block. Limiter's automatic block would also arm it
+    // when an in-flight check fills the budget, and could extend it on retries.
+    this.#throttle = {
+      state: 'enabled',
+      limiter: dependencies.limiter.use({
         requests: throttle.requests,
         duration: throttle.duration,
-      })
+      }),
+      config: throttle,
     }
   }
 
@@ -135,47 +168,157 @@ export class PasswordConfirmations {
    * hashes a burst can run; `failureKey` counts completed wrong passwords only; `blockKey` is the block
    * they arm. A refund touches `attemptKey` alone, so it can neither erase a failure nor open a block.
    */
-  #buildThrottleKeys(userId: UserId) {
+  #buildThrottleKeys(userId: UserId): ThrottleKeys {
     const userIdHash = createHash('sha256').update(String(userId)).digest('hex')
     const attemptKey = `password_confirmations:${userIdHash}`
     return { attemptKey, failureKey: `${attemptKey}:failed`, blockKey: `${attemptKey}:blocked` }
   }
 
-  /** Account Kit's sign-in pattern: consume first, refuse when the budget is gone. */
-  async #reserveAttempt(keys: { attemptKey: string; blockKey: string }) {
-    const block = await this.#throttle!.get(keys.blockKey)
-    if (block && block.consumed > 0) {
-      throw new E_PASSWORD_CONFIRMATION_THROTTLED(block.availableIn)
-    }
+  /**
+   * Serialise the short limiter transitions for this account on this service. The limiter API
+   * updates one key at a time, so separate processes can still interleave store operations.
+   */
+  async #withThrottleTransition<T>(keys: ThrottleKeys, transition: () => Promise<T>): Promise<T> {
     const key = keys.attemptKey
+    const preceding = this.#throttleTransitions.get(key)
+    const settled = Promise.withResolvers<void>()
+    this.#throttleTransitions.set(key, settled.promise)
+    await preceding
     try {
-      await this.#throttle!.consume(key)
-    } catch (error) {
-      if (error instanceof limiterErrors.E_TOO_MANY_REQUESTS) {
-        if (error.response.consumed > error.response.limit) await this.#throttle!.decrement(key)
-        throw new E_PASSWORD_CONFIRMATION_THROTTLED(error.response.availableIn)
+      return await transition()
+    } finally {
+      settled.resolve()
+      if (this.#throttleTransitions.get(key) === settled.promise) {
+        this.#throttleTransitions.delete(key)
       }
-      throw error
     }
   }
 
-  /**
-   * Counts a completed wrong password and blocks for `blockDuration` once `requests` of them have
-   * completed. Checks still in flight are not failures: they do not arm the block. The block has
-   * its own key, so a throttled retry never extends it.
-   */
-  async #recordPasswordFailure(keys: { attemptKey: string; failureKey: string; blockKey: string }) {
-    const throttle = this.#config.throttle
-    const failureIncrement = await this.#throttle!.increment(keys.failureKey)
-    if (throttle && failureIncrement.consumed >= throttle.requests) {
-      await this.#throttle!.set(keys.blockKey, 1, throttle.blockDuration)
-      // From here the block alone decides, for exactly blockDuration. Left in place, a spent
-      // budget would keep refusing after a block shorter than the counting window had lapsed.
-      await Promise.all([
-        this.#throttle!.delete(keys.attemptKey),
-        this.#throttle!.delete(keys.failureKey),
-      ])
+  async #readBlock(limiter: Limiter, keys: ThrottleKeys) {
+    const block = await limiter.get(keys.blockKey)
+    return block && block.consumed > 0 ? block : null
+  }
+
+  async #reserveAttempt(userId: UserId): Promise<ThrottleAdmission> {
+    const throttle = this.#throttle
+    if (throttle.state === 'disabled') return throttle
+
+    const keys = this.#buildThrottleKeys(userId)
+    const { limiter } = throttle
+    return this.#withThrottleTransition(keys, async () => {
+      const block = await this.#readBlock(limiter, keys)
+      if (block) return { state: 'blocked', retryAfterSeconds: block.availableIn }
+
+      const checkedAt = performance.now()
+      const budget = await limiter.get(keys.attemptKey)
+      if (budget && budget.remaining === 0) {
+        return { state: 'burst_saturated', retryAfterSeconds: budget.availableIn }
+      }
+
+      // Available time is rounded up to seconds. If the bucket already existed, refund only
+      // before its earliest possible expiry. A fresh bucket starts with the full duration.
+      const refundDeadline = (availableIn: number) =>
+        checkedAt + (budget ? availableIn - 1 : limiter.duration) * 1000
+
+      // Consume is still the atomic admission check if a different process filled the budget
+      // between the read and the write.
+      let refundableUntil: number
+      try {
+        const attempt = await limiter.consume(keys.attemptKey)
+        refundableUntil = refundDeadline(attempt.availableIn)
+      } catch (error) {
+        if (!(error instanceof limiterErrors.E_TOO_MANY_REQUESTS)) throw error
+        if (error.response.consumed > error.response.limit) {
+          await this.#refundCounter(limiter, keys, refundDeadline(error.response.availableIn))
+        }
+        const currentBlock = await this.#readBlock(limiter, keys)
+        if (currentBlock) return { state: 'blocked', retryAfterSeconds: currentBlock.availableIn }
+        return { state: 'burst_saturated', retryAfterSeconds: error.response.availableIn }
+      }
+
+      const currentBlock = await this.#readBlock(limiter, keys)
+      if (currentBlock) {
+        await this.#refundCounter(limiter, keys, refundableUntil)
+        return { state: 'blocked', retryAfterSeconds: currentBlock.availableIn }
+      }
+      return { state: 'open', keys, refundableUntil, throttle }
+    })
+  }
+
+  async #refundCounter(limiter: Limiter, keys: ThrottleKeys, refundableUntil: number) {
+    // Decrement on a missing key creates a zero counter with a fresh duration. Also avoid
+    // refunding into a later window when the original reservation has already expired.
+    if (performance.now() >= refundableUntil) return
+
+    const counter = await limiter.get(keys.attemptKey)
+    if (counter && counter.consumed > 0 && performance.now() < refundableUntil) {
+      await limiter.decrement(keys.attemptKey)
     }
+  }
+
+  async #refundAttempt(reservation: ThrottleReservation) {
+    if (reservation.state === 'disabled') return
+    const {
+      keys,
+      refundableUntil,
+      throttle: { limiter },
+    } = reservation
+    await this.#withThrottleTransition(keys, async () => {
+      if (await this.#readBlock(limiter, keys)) return
+      await this.#refundCounter(limiter, keys, refundableUntil)
+    })
+  }
+
+  async #recordPasswordFailure(reservation: ThrottleReservation) {
+    if (reservation.state === 'disabled') return
+    const {
+      keys,
+      throttle: { limiter, config },
+    } = reservation
+    await this.#withThrottleTransition(keys, async () => {
+      if (await this.#readBlock(limiter, keys)) return
+      const failures = await limiter.increment(keys.failureKey)
+      if (failures.consumed < config.requests || (await this.#readBlock(limiter, keys))) return
+
+      await limiter.set(keys.blockKey, 1, config.blockDuration)
+      // A block shorter than the counting window must end on its own deadline.
+      await limiter.delete(keys.attemptKey)
+      await limiter.delete(keys.failureKey)
+    })
+  }
+
+  async #resetThrottle(reservation: ThrottleReservation) {
+    if (reservation.state === 'disabled') return
+    const {
+      keys,
+      throttle: { limiter },
+    } = reservation
+    await this.#withThrottleTransition(keys, async () => {
+      // If either counter cannot be cleared, leave the block in place. No later deletion has
+      // been started, so an errored reset cannot still be writing when the next transition runs.
+      await limiter.delete(keys.attemptKey)
+      await limiter.delete(keys.failureKey)
+      await limiter.delete(keys.blockKey)
+    })
+  }
+
+  #transitionIssuance(verifiedAt: number): Issuance {
+    const issuedAt = Math.max(verifiedAt, this.#readNow())
+    const expiresAt = verifiedAt + this.#config.windowMs
+    if (issuedAt >= expiresAt) return { state: 'stale' }
+    return { state: 'issuable', verifiedAt, issuedAt, expiresAt }
+  }
+
+  #constrainConfirmationRows(query: DatabaseQueryBuilderContract, rows: ConfirmationRows) {
+    const { now } = rows
+    const cutoff = now - this.#config.windowMs
+    const withinWindow = (nested: DatabaseQueryBuilderContract) => {
+      nested
+        .whereNull('consumed_at')
+        .where('expires_at', '>', now)
+        .where('verified_at', '>', cutoff)
+    }
+    return rows.state === 'prunable' ? query.whereNot(withinWindow) : query.where(withinWindow)
   }
 
   #requireSignInId(context: KitContext) {
@@ -199,6 +342,9 @@ export class PasswordConfirmations {
    * revision, and the exact request. Stage 1 snapshots the hash under the Kit lock; the slow hash
    * runs outside any transaction; stage 2 re-runs `withCurrent` with the same `input`, so the Kit
    * re-checks the sign-in and credential revision, and issues only while the window holds.
+   *
+   * A successful commit resets the throttle. A limiter storage error during reset propagates
+   * even though the confirmation row has already been issued.
    *
    * @throws {AggregateError} The password verifier threw and refunding the reserved attempt also failed.
    * @example
@@ -224,10 +370,11 @@ export class PasswordConfirmations {
     const issuanceSnapshot = await this.#accountKit.authentication.withCurrent(
       current,
       async (context) => {
-        this.#requireSignInId(context)
+        const signInId = this.#requireSignInId(context)
         await this.#assertConfirmationAllowed(context, binding.request)
         return {
           userId: context.account.id,
+          signInId,
           // An account the Kit reports as passwordless cannot confirm with one, whatever is stored:
           // Account Kit's sign-in refuses it too. A null hash is a wrong password and counts as one.
           hash: context.account.hasPassword
@@ -238,8 +385,10 @@ export class PasswordConfirmations {
     )
     // Reserve an attempt atomically before the hash, so a parallel burst cannot run more hashes than
     // the budget (penalize checks then increments, which a burst races through).
-    const throttleKeys = this.#buildThrottleKeys(issuanceSnapshot.userId)
-    if (this.#throttle) await this.#reserveAttempt(throttleKeys)
+    const reservation = await this.#reserveAttempt(issuanceSnapshot.userId)
+    if (reservation.state === 'blocked' || reservation.state === 'burst_saturated') {
+      throw new E_PASSWORD_CONFIRMATION_THROTTLED(reservation.retryAfterSeconds)
+    }
     let isPasswordCorrect: boolean
     try {
       isPasswordCorrect =
@@ -250,7 +399,7 @@ export class PasswordConfirmations {
       // An infrastructure fault is not a wrong guess: give the attempt back. If the refund fails
       // too, report both; whether the attempt is still charged is then unknown.
       try {
-        if (this.#throttle) await this.#throttle.decrement(throttleKeys.attemptKey)
+        await this.#refundAttempt(reservation)
       } catch (refundError) {
         throw new AggregateError(
           [error, refundError],
@@ -261,39 +410,26 @@ export class PasswordConfirmations {
       throw error
     }
     if (!isPasswordCorrect) {
-      if (this.#throttle) await this.#recordPasswordFailure(throttleKeys)
+      await this.#recordPasswordFailure(reservation)
       throw new E_PASSWORD_CONFIRMATION_DENIED()
     }
-    // The window runs from the check itself, not from the limiter reset that follows it.
     const verifiedAt = this.#readNow()
-    if (this.#throttle) {
-      // A correct password resets the budget and clears any block that concurrent wrong passwords
-      // may have armed while a slow verification outlasted the counting window.
-      await Promise.all([
-        this.#throttle.delete(throttleKeys.attemptKey),
-        this.#throttle.delete(throttleKeys.failureKey),
-        this.#throttle.delete(throttleKeys.blockKey),
-      ])
-    }
 
-    return this.#accountKit.authentication.withCurrent(current, async (context) => {
+    const issued = await this.#accountKit.authentication.withCurrent(current, async (context) => {
       if (context.account.id !== issuanceSnapshot.userId)
         throw new E_PASSWORD_CONFIRMATION_REQUIRED()
       const signInId = this.#requireSignInId(context)
+      if (signInId !== issuanceSnapshot.signInId) throw new E_PASSWORD_CONFIRMATION_REQUIRED()
       await this.#assertConfirmationAllowed(context, binding.request)
-      const issuedAt = this.#readNow()
-      // The deadline is stored, so a later change to `window` cannot move it for this confirmation.
-      const expiresAt = verifiedAt + this.#config.windowMs
-      // Same input, so withCurrent has re-checked this sign-in and its credential revision.
-      if (issuedAt >= expiresAt) throw new E_PASSWORD_CONFIRMATION_STALE()
+      const issuance = this.#transitionIssuance(verifiedAt)
+      if (issuance.state === 'stale') throw new E_PASSWORD_CONFIRMATION_STALE()
       const revision = await context.readCredentialRevision()
-      await context.trx
-        .from(this.#config.table)
-        .where('account_session_id', signInId)
-        .where((query) => {
-          query.where('expires_at', '<=', issuedAt).orWhereNotNull('consumed_at')
-        })
-        .delete()
+      const rows = context.trx.from(this.#config.table).where('account_session_id', signInId)
+      await this.#constrainConfirmationRows(rows, {
+        state: 'prunable',
+        now: issuance.issuedAt,
+      }).delete()
+
       const confirmationId = generateConfirmationId()
       await context.trx.table(this.#config.table).insert({
         id: confirmationId,
@@ -303,13 +439,15 @@ export class PasswordConfirmations {
         operation: binding.request.operation,
         scope: binding.request.scope,
         intent_hash: binding.intentHash,
-        verified_at: verifiedAt,
-        issued_at: issuedAt,
-        expires_at: expiresAt,
+        verified_at: issuance.verifiedAt,
+        issued_at: issuance.issuedAt,
+        expires_at: issuance.expiresAt,
         consumed_at: null,
       })
-      return { confirmationId, expiresAt }
+      return { confirmationId, expiresAt: issuance.expiresAt }
     })
+    await this.#resetThrottle(reservation)
+    return issued
   }
 
   /**
@@ -360,11 +498,9 @@ export class PasswordConfirmations {
         scope: binding.request.scope,
         intent_hash: binding.intentHash,
       })
-      .whereNull('consumed_at')
-      // Never past the deadline that was returned, even if `window` has since grown...
-      .where('expires_at', '>', now)
-      // ...and a `window` that has since shrunk applies at once.
-      .where('verified_at', '>', now - this.#config.windowMs)
+      // Spending before the recorded verification time would violate the row invariant.
+      .where('verified_at', '<=', now)
+    this.#constrainConfirmationRows(query, { state: 'spendable', now })
     // A confirmation issued before any credential change stays valid while none has happened;
     // null never matches a non-null revision.
     if (revision === null) query.whereNull('credential_revision')
@@ -407,7 +543,8 @@ export class PasswordConfirmations {
   }
 
   /**
-   * Deletes spent and expired confirmations. Schedule it; returns the number of rows removed.
+   * Deletes spent confirmations and rows past their stored deadline or current window.
+   * Schedule it; returns the number of rows removed.
    *
    * @example
    * ```ts
@@ -415,12 +552,12 @@ export class PasswordConfirmations {
    * ```
    */
   async prune() {
+    const rows = this.#db.from(this.#config.table)
     return extractAffectedRowCount(
-      await this.#db
-        .from(this.#config.table)
-        .where('expires_at', '<=', this.#readNow())
-        .orWhereNotNull('consumed_at')
-        .delete()
+      await this.#constrainConfirmationRows(rows, {
+        state: 'prunable',
+        now: this.#readNow(),
+      }).delete()
     )
   }
 }

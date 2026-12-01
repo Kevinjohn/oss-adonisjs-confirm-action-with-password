@@ -85,9 +85,10 @@ await passwordConfirmations.withConfirmation(
 ```
 
 `input` is the `CurrentAccountInput` from your managed Account Kit guard — never build it from raw
-request fields. Schedule `passwordConfirmations.prune()` to clear spent and expired rows. If you
-already have an active `kit.authentication.withCurrent` transaction, call
-`passwordConfirmations.consume(context, ...)`.
+request fields. Schedule `passwordConfirmations.prune()` to clear spent rows and confirmations
+past their stored deadline or the current window. Issuance also cleans up those rows for the
+current sign-in. If you already have an active `kit.authentication.withCurrent` transaction,
+call `passwordConfirmations.consume(context, ...)`.
 
 <a id="rules-the-host-must-keep"></a>
 
@@ -119,7 +120,8 @@ validate options and fill in defaults.
 | `authorize`           | In required mode, supply the operation policy here or register it from a host provider.                                                                                                                                |
 | `throttle`            | Five wrong checks per account per minute, then a 20-minute block. Set `requests`, `duration` and `blockDuration` to tune it. With `false`, the host must reserve attempts before hashing using a shared limiter store. |
 
-The confirmation stores an expiry when issued, so changing `window` applies to new confirmations.
+The confirmation stores an expiry when issued. Shortening `window` applies immediately to
+existing confirmations. Lengthening it preserves every stored deadline.
 The tuning durations for throttling accept strings such as `'1 minute'` or whole seconds. An
 invalid option passed to `defineConfig` throws `InvalidArgumentsException`. A missing or invalid
 service configuration throws `RuntimeException` when the service is resolved.
@@ -247,6 +249,11 @@ which stage was reached:
 - **Spend.** The protected write and spend may have committed. Check persisted state before
   asking for a new confirmation or repeating the operation. The same rule applies when you use
   `consume` inside your own `withCurrent` transaction.
+
+A successful issuance clears the throttle after Account Kit commits. If the limiter store fails
+during that reset, `confirmPassword()` propagates the store error and the saved confirmation ID
+is unavailable to the caller. It expires on its own. If the clock moves back before a
+confirmation's verification time, spending returns `E_PASSWORD_CONFIRMATION_REQUIRED`.
 
 ## Companion ecosystem
 

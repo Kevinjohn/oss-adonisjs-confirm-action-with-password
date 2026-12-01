@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Prune confirmations after a shorter configured window takes effect. New confirmation tables
+  enforce timestamp ordering, and issuance handles backwards clock steps.
+- Recheck the original sign-in and commit the confirmation before resetting the wrong-password
+  throttle. Guard limiter transitions so late checks leave active blocks and expired counters
+  intact.
+
 ## 0.10.0 - 2026-12-01
 
 ### Changed
