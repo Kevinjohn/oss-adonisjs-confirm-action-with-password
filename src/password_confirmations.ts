@@ -40,14 +40,14 @@ type ThrottleKeys = { attemptKey: string; failureKey: string; blockKey: string }
 type Throttle =
   { state: 'disabled' } | { state: 'enabled'; limiter: Limiter; config: ConfirmationThrottle }
 
-type ThrottleReservation =
-  | { state: 'disabled' }
-  | {
-      state: 'open'
-      keys: ThrottleKeys
-      refundableUntil: number
-      throttle: Extract<Throttle, { state: 'enabled' }>
-    }
+type OpenThrottleReservation = {
+  state: 'open'
+  keys: ThrottleKeys
+  refundableUntil: number
+  throttle: Extract<Throttle, { state: 'enabled' }>
+}
+
+type ThrottleReservation = { state: 'disabled' } | OpenThrottleReservation
 
 type ThrottleAdmission =
   | ThrottleReservation
@@ -109,6 +109,7 @@ export class PasswordConfirmations {
   readonly #readNow: () => number
   readonly #throttle: Throttle
   readonly #throttleTransitions = new Map<string, Promise<void>>()
+  readonly #pendingRefunds = new Map<string, Set<OpenThrottleReservation>>()
 
   constructor(dependencies: PasswordConfirmationsDependencies) {
     const { authorization, authorize } = dependencies.config
@@ -241,7 +242,16 @@ export class PasswordConfirmations {
         await this.#refundCounter(limiter, keys, refundableUntil)
         return { state: 'blocked', retryAfterSeconds: currentBlock.availableIn }
       }
-      return { state: 'open', keys, refundableUntil, throttle }
+      const reservation: OpenThrottleReservation = {
+        state: 'open',
+        keys,
+        refundableUntil,
+        throttle,
+      }
+      const pending = this.#pendingRefunds.get(keys.attemptKey) ?? new Set()
+      pending.add(reservation)
+      this.#pendingRefunds.set(keys.attemptKey, pending)
+      return reservation
     })
   }
 
@@ -256,6 +266,13 @@ export class PasswordConfirmations {
     }
   }
 
+  #forgetRefund(reservation: ThrottleReservation) {
+    if (reservation.state === 'disabled') return
+    const key = reservation.keys.attemptKey
+    const pending = this.#pendingRefunds.get(key)
+    if (pending?.delete(reservation) && pending.size === 0) this.#pendingRefunds.delete(key)
+  }
+
   async #refundAttempt(reservation: ThrottleReservation) {
     if (reservation.state === 'disabled') return
     const {
@@ -264,9 +281,17 @@ export class PasswordConfirmations {
       throttle: { limiter },
     } = reservation
     await this.#withThrottleTransition(keys, async () => {
+      if (!this.#pendingRefunds.get(keys.attemptKey)?.has(reservation)) return
       if (await this.#readBlock(limiter, keys)) return
       await this.#refundCounter(limiter, keys, refundableUntil)
     })
+  }
+
+  async #clearAttemptCounter(limiter: Limiter, keys: ThrottleKeys) {
+    // Drop outstanding refund claims before clearing the counter. A deletion can fail after
+    // changing the store, and a late refund must leave any new counter untouched.
+    this.#pendingRefunds.delete(keys.attemptKey)
+    await limiter.delete(keys.attemptKey)
   }
 
   async #recordPasswordFailure(reservation: ThrottleReservation) {
@@ -282,7 +307,7 @@ export class PasswordConfirmations {
 
       await limiter.set(keys.blockKey, 1, config.blockDuration)
       // A block shorter than the counting window must end on its own deadline.
-      await limiter.delete(keys.attemptKey)
+      await this.#clearAttemptCounter(limiter, keys)
       await limiter.delete(keys.failureKey)
     })
   }
@@ -296,7 +321,7 @@ export class PasswordConfirmations {
     await this.#withThrottleTransition(keys, async () => {
       // If either counter cannot be cleared, leave the block in place. No later deletion has
       // been started, so an errored reset cannot still be writing when the next transition runs.
-      await limiter.delete(keys.attemptKey)
+      await this.#clearAttemptCounter(limiter, keys)
       await limiter.delete(keys.failureKey)
       await limiter.delete(keys.blockKey)
     })
@@ -408,6 +433,8 @@ export class PasswordConfirmations {
         )
       }
       throw error
+    } finally {
+      this.#forgetRefund(reservation)
     }
     if (!isPasswordCorrect) {
       await this.#recordPasswordFailure(reservation)

@@ -419,13 +419,13 @@ test.group('Wrong-password throttling', (group) => {
           throw verifierFault
         },
       })
-      await limiter.set(keys.attempts, 1, '1s')
+      if (nextWindow === 'started') await limiter.set(keys.attempts, 1, '1s')
       const faulted = confirmations
         .confirmPassword(input, { ...request, password: PW })
         .catch((failure: unknown) => failure)
       await verifying.reached
       const attempts = await limiter.get(keys.attempts)
-      assert.equal(attempts?.consumed, 2)
+      assert.equal(attempts?.consumed, nextWindow === 'started' ? 2 : 1)
       // Model expiry of that bucket while hashing and, in one case, a new reservation.
       await limiter.delete(keys.attempts)
       if (nextWindow === 'started') await limiter.consume(keys.attempts)
@@ -719,48 +719,47 @@ test.group('Wrong-password throttling', (group) => {
     )
   })
 
-  test('a fault that settles after a correct password cannot erase a later failure', async ({
-    assert,
-  }) => {
-    const hash = await fixture.app.container.make('hash')
+  test('a fault after reset leaves the new attempt budget full', async ({ assert }) => {
     const faultGate = Promise.withResolvers<void>()
-    const hashing = makeLimiterEntry()
-    let fault = true
+    const freshGate = Promise.withResolvers<void>()
+    const oldHashing = makeLimiterEntry()
+    const freshHashing = makeLimiterEntry(3)
+    const verifierFault = new Error('hash backend down')
     const confirmations = fixture.makePasswordConfirmations({
       throttle: { requests: 3 },
-      verifyPassword: async (hashed, password) => {
-        if (fault) {
-          fault = false
-          hashing.markArrival()
+      verifyPassword: async (_hashed, password) => {
+        if (password === 'gotham') {
+          oldHashing.markArrival()
           await faultGate.promise
-          throw new Error('hash backend down')
+          throw verifierFault
         }
-        return hash.verify(hashed, password)
+        if (password === PW) return true
+        freshHashing.markArrival()
+        await freshGate.promise
+        return false
       },
     })
-    const { input } = await signInTestUser()
+    const email = 'bruce.wayne@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
     const faulting = confirmations
-      .confirmPassword(input, { ...request, password: PW })
-      .catch((e) => e)
-    await hashing.reached
-    // A correct password resets the budget while the faulting check is still in flight.
+      .confirmPassword(input, { ...request, password: 'gotham' })
+      .catch((failure: unknown) => failure)
+    await oldHashing.reached
     await confirmations.confirmPassword(input, { ...request, password: PW })
-    for (let i = 0; i < 2; i++) {
-      assert.equal(
-        await readCallResult(
-          confirmations.confirmPassword(input, { ...request, password: 'nope' })
-        ),
-        'E_PASSWORD_CONFIRMATION_DENIED'
-      )
-    }
-    // The late refund must leave the count of completed failures intact.
-    faultGate.resolve()
-    const faulted = await faulting
-    assert.equal(faulted.message, 'hash backend down')
-    assert.equal(
-      await readCallResult(confirmations.confirmPassword(input, { ...request, password: 'nope' })),
-      'E_PASSWORD_CONFIRMATION_DENIED'
+    const fresh = Array.from({ length: 3 }, () =>
+      readCallResult(confirmations.confirmPassword(input, { ...request, password: 'nope' }))
     )
+    await freshHashing.reached
+
+    faultGate.resolve()
+    assert.strictEqual(await faulting, verifierFault)
+    const lateAdmission = await readCallResult(
+      confirmations.confirmPassword(input, { ...request, password: PW })
+    )
+    freshGate.resolve()
+    assert.deepEqual(await Promise.all(fresh), Array(3).fill('E_PASSWORD_CONFIRMATION_DENIED'))
+    assert.equal(lateAdmission, 'E_PASSWORD_CONFIRMATION_THROTTLED')
     assert.equal(
       await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
       'E_PASSWORD_CONFIRMATION_THROTTLED'
