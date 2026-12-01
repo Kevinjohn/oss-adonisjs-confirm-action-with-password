@@ -47,7 +47,7 @@ export default class PasswordConfirmationsProvider {
       }
       let resolved: ResolvedPasswordConfirmationsConfig
       if (config.authorization === 'password-only') {
-        resolved = config
+        resolved = { ...config }
       } else {
         const authorization = await resolver.make(PasswordConfirmationAuthorization)
         const registered = await authorization.resolve()
