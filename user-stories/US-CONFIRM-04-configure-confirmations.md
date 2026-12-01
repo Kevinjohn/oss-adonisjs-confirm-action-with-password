@@ -19,7 +19,7 @@ As an application operator, I want to install the provider and storage so that c
 | `--user-id-type` | CLI option | Optional; `integer` (default), `string` or `uuid`; selects the generated migration's user ID column type.         |
 | `--table`        | CLI option | Optional; defaults to `password_confirmations`; must be a plain SQL identifier matching `[A-Za-z_][A-Za-z0-9_]*`. |
 
-- Configure writes config, migration and provider without overwriting files; invalid option values and non-missing inspection failures prevent those writes. It uses the primary Lucid connection's single migration path or AdonisJS's migration directory if not set. With multiple primary migration paths it looks for an existing confirmations migration in all of them. It preserves existing Lucid migration identities, including nested paths. A new migration goes next to the last Lucid-discoverable migration and must sort after it. If the paths are ambiguous with no existing migration, or the placement is unsafe, configure still writes the config and provider, skips the migration, logs an error naming the stub and exits with code 1 so the operator installs it manually ([manual migration](../README.md#install-the-migration-manually)). If Lucid has no Account Kit `account_sessions` migration, configure logs a warning and continues. Interrupted writes remain recoverable using the [setup guidance](../README.md#install).
+- Configure writes config, migration and provider without overwriting files; invalid option values and non-missing inspection failures prevent those writes. It uses the primary Lucid connection's single migration path or AdonisJS's migration directory if not set. With multiple primary migration paths it looks for an existing confirmations migration in all of them. It preserves existing Lucid migration identities, including nested paths. A new migration goes next to the last Lucid-discoverable migration and must sort after it. If the paths are ambiguous with no existing migration, or the placement is unsafe, configure logs an error naming the stub and exits with code 1 before writing files or registering the provider. [Install the migration manually](../README.md#install-the-migration-manually) and rerun configure. If Lucid has no Account Kit `account_sessions` migration, configure logs a warning and continues. Interrupted writes remain recoverable using the [setup guidance](../README.md#install).
 - `config/password_confirmations.ts` (`defineConfig`) accepts these options:
 
 | Option             | Control                | Required/default/conditions                                                                                                                                                                                                           |
@@ -34,7 +34,7 @@ As an application operator, I want to install the provider and storage so that c
 | `throttle`         | Object or `false`      | Optional; defaults 5 `requests`, `duration` `'1 minute'`, `blockDuration` `'20 minutes'`; `requests` must be a positive safe integer and each duration must parse to a positive safe-integer number of seconds; `false` turns it off. |
 
 - `defineConfig` refuses wrong JavaScript types when the config loads, with `InvalidArgumentsException` naming the key: a config that is not an object, table names that are not strings, callbacks that are not functions and a `throttle` that is neither an object nor `false`. Top-level `undefined` and `null` use the option defaults where supplied. Within the throttle object, omitted or `undefined` fields use their defaults and `null` fields fail validation. A missing `authorize` stays unset during config validation. Invalid modes and `'password-only'` with an inline policy are rejected. A duration that fails to parse keeps the parser's error as `cause`. [Config validation](../src/define_config.ts) · [Spec](../tests/define_config.spec.ts)
-- Throttling needs `@adonisjs/limiter` registered unless `throttle` is `false`; otherwise constructing the service fails with `RuntimeException`. The provider refuses a config object without `windowMs` before resolving the authorization loader.
+- Throttling needs `@adonisjs/limiter` registered unless `throttle` is `false`; otherwise constructing the service fails with `RuntimeException`. The provider refuses a config object without `windowMs` before resolving the authorisation loader.
 - The provider binds the package service to Account Kit, Lucid and application hash/limiter dependencies. `windowMs` exposes the resolved window in milliseconds. Direct construction takes the dependencies in the public type, including a fallback verifier and optional clock. HTTP routes, origin checks and response mapping remain host-owned.
 - Custom `readPasswordHash` and `authorize` callbacks use only their supplied transaction and avoid side effects: Account Kit may retry them. Authorisation treats the intent as read-only.
 
@@ -67,9 +67,8 @@ flowchart TD
     B -->|Yes| R{"Lucid inventory readable, no matching JSON migration and at most one confirmations migration?"}
     R -->|No| R2["Report ambiguity or inspection path; no writes"]
     R -->|Yes| S{"Existing migration, or one path and a safe destination?"}
-    S -->|No| S2["Log refusal naming the stub; exit code 1; skip the migration"]
+    S -->|No| S2["Log refusal naming the stub and exit 1 before any writes"]
     S -->|Yes| W["Warn if existing config or migration differs from flags"]
-    S2 --> W
     W --> D["Write config only when absent"]
     D --> B2{"Account Kit sessions migration present?"}
     B2 -->|No| B3["Log warning; continue"]
@@ -77,7 +76,6 @@ flowchart TD
     B3 --> N
     N -->|Yes| P["Keep migration; warn if before/equal to sessions migration"]
     N -->|No, safe destination| M["Write migration next to, and ordered after, the last Lucid entry"]
-    N -->|No, placement refused| E
     P --> E
     M --> E["Register provider"]
     E --> F{"At app configuration load, defineConfig validates options including authorisation mode and inline policy?"}
