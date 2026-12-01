@@ -23,7 +23,10 @@ import { captureNotifications } from '@kevinjohn/adonisjs-account-kit/testing/no
 import { defineConfig as defineLimiterConfig, stores } from '@adonisjs/limiter'
 import { PasswordConfirmations } from '../src/password_confirmations.ts'
 import { defineConfig } from '../src/define_config.ts'
-import type { PasswordConfirmationsConfig } from '../src/types.ts'
+import type {
+  PasswordConfirmationsConfig,
+  ResolvedPasswordConfirmationsConfig,
+} from '../src/types.ts'
 
 const packageRoot = new URL('../', import.meta.url)
 const self = '@kevinjohn/adonisjs-confirm-action-with-password'
@@ -136,6 +139,18 @@ export default class extends BaseSchema {
     )
   }
   return { root, ignitor, importFixtureModule }
+}
+
+/** Configures the direct service in tests, defaulting to password-only without an inline policy. */
+export function configureDirectService(
+  options: PasswordConfirmationsConfig = {}
+): ResolvedPasswordConfirmationsConfig {
+  const config = defineConfig({
+    authorization: options.authorize ? 'required' : 'password-only',
+    ...options,
+  })
+  if (config.authorization === 'password-only' || config.authorize !== undefined) return config
+  throw new Error('Tests constructing the service directly must supply a required policy')
 }
 
 /** 'resolved', the rejection's error code, or its string representation. */
@@ -293,10 +308,7 @@ export async function bootFixture(
         kit,
         db,
         limiter,
-        config: defineConfig({
-          authorization: config.authorize ? 'required' : 'password-only',
-          ...config,
-        }),
+        config: configureDirectService(config),
         verifyPassword: (hashed, password) => hash.verify(hashed, password),
         now: () => clock.now,
       }),

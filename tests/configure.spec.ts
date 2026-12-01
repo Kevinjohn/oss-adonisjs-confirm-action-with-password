@@ -362,7 +362,7 @@ test.group('configure', () => {
     }
   }).timeout(30_000)
 
-  test('with several migration paths, writes config and provider but refuses to place the migration', async ({
+  test('with several migration paths, refuses placement before writing config or registering the provider', async ({
     assert,
   }) => {
     const root = await mkdtemp(join(tmpdir(), 'confirm-inspect-'))
@@ -372,10 +372,8 @@ test.group('configure', () => {
         connections: { primary: { migrations: { paths: ['one', 'two'] } } },
       })
       await configure(command)
-      assert.deepEqual(stubs, ['config/password_confirmations.stub'])
-      assert.deepEqual(providers, [
-        '@kevinjohn/adonisjs-confirm-action-with-password/password_confirmations_provider',
-      ])
+      assert.lengthOf(stubs, 0)
+      assert.lengthOf(providers, 0)
       assert.lengthOf(migrations, 0)
       assert.equal(command.exitCode, 1)
       assert.lengthOf(errors, 1)
@@ -399,7 +397,7 @@ test.group('configure', () => {
     }
   })
 
-  test('writes config and provider but refuses a migration that would sort too early', async ({
+  test('refuses a migration that sorts too early before writing config or registering the provider', async ({
     assert,
   }) => {
     const root = await mkdtemp(join(tmpdir(), 'confirm-inspect-'))
@@ -410,8 +408,8 @@ test.group('configure', () => {
       await writeFile(join(directory, '9_account_kit_create_account_sessions.ts'), '')
       const { command, migrations, stubs, providers, errors } = inspectionCommand(root)
       await configure(command)
-      assert.deepEqual(stubs, ['config/password_confirmations.stub'])
-      assert.lengthOf(providers, 1)
+      assert.lengthOf(stubs, 0)
+      assert.lengthOf(providers, 0)
       assert.lengthOf(migrations, 0)
       assert.equal(command.exitCode, 1)
       assert.lengthOf(errors, 1)

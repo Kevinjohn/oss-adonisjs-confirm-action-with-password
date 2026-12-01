@@ -106,6 +106,27 @@ test.group('fakePasswordConfirmations', (group) => {
     assert.equal(pruneCalls, 2)
   })
 
+  test('explicit undefined overrides delegate to the real getter and method', async ({
+    assert,
+  }) => {
+    const service = await fixture.app.container.make('password_confirmations.manager')
+    const email = 'bruce.wayne@example.test'
+    await fixture.createUser(email, PASSWORD)
+    const input = await fixture.login(email, PASSWORD)
+    using fake = await fakePasswordConfirmations(fixture.app, {
+      windowMs: undefined,
+      confirmPassword: undefined,
+      prune: async () => 42,
+    })
+
+    assert.isFunction(fake.restore)
+    assert.equal(service.windowMs, 5 * 60_000)
+    assert.isFunction(service.confirmPassword)
+    const issued = await service.confirmPassword(input, { ...REQUEST, password: PASSWORD })
+    assert.isString(issued.confirmationId)
+    assert.equal(await service.prune(), 42)
+  })
+
   test('restores automatically when an error is thrown inside the using block', async ({
     assert,
   }) => {

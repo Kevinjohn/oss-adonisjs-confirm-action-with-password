@@ -7,6 +7,11 @@
 - Recheck the original sign-in and commit the confirmation before resetting the wrong-password
   throttle. Guard limiter transitions so late checks leave active blocks and expired counters
   intact.
+- Require a policy in the resolved config for direct service construction in required mode.
+  Retry failed provider policy loads on later container lookups and skip loaders in password-only
+  mode.
+- Fall back to the real service for explicit `undefined` fake overrides. Abort configure before
+  writing the config or registering the provider when migration placement is refused.
 
 ## 0.10.0 - 2026-12-01
 

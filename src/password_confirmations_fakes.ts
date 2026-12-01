@@ -17,15 +17,18 @@ import {
 /** Method or property overrides applied to the application's confirmation service during a test. */
 export type PasswordConfirmationsOverrides = Partial<PasswordConfirmations>
 
+type FakeState = { state: 'idle' } | { state: 'active'; overrides: PasswordConfirmationsOverrides }
+
 /** Per-application fake registry that wraps the container-managed confirmation service in a proxy. */
 export class PasswordConfirmationsFakes {
-  #overrides: PasswordConfirmationsOverrides | undefined
+  #fake: FakeState = { state: 'idle' }
 
   wrap(service: PasswordConfirmations): PasswordConfirmations {
     return new Proxy(service, {
       get: (target, key) => {
-        if (this.#overrides && Object.hasOwn(this.#overrides, key)) {
-          return this.#overrides[key as keyof PasswordConfirmationsOverrides]
+        if (this.#fake.state === 'active' && Object.hasOwn(this.#fake.overrides, key)) {
+          const override = this.#fake.overrides[key as keyof PasswordConfirmationsOverrides]
+          if (override !== undefined) return override
         }
         const value = Reflect.get(target, key, target)
         return typeof value === 'function' ? value.bind(target) : value
@@ -34,14 +37,14 @@ export class PasswordConfirmationsFakes {
   }
 
   install(overrides: PasswordConfirmationsOverrides): PasswordConfirmationsFake {
-    if (this.#overrides !== undefined) {
+    if (this.#fake.state === 'active') {
       throw new RuntimeException(
         'Password confirmations already has an active test fake for this application'
       )
     }
-    this.#overrides = { ...overrides }
+    this.#fake = { state: 'active', overrides: { ...overrides } }
     return new PasswordConfirmationsFakeScope(() => {
-      this.#overrides = undefined
+      this.#fake = { state: 'idle' }
     })
   }
 }

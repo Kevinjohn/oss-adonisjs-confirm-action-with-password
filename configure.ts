@@ -88,8 +88,8 @@ async function resolveMigrationSettings(command: Configure) {
 
 /**
  * `node ace configure @kevinjohn/adonisjs-confirm-action-with-password`: writes `config/password_confirmations.ts`, the
- * confirmations migration and registers the provider. Never overwrites existing files. Flags match
- * Account Kit's: `--users-table` and `--user-id-type` (`integer`, `string` or `uuid`), plus
+ * confirmations migration and registers the provider. Refuses unsafe migration placement before
+ * writing files or registering the provider. Never overwrites existing files. Flags match Account Kit's: `--users-table` and `--user-id-type` (`integer`, `string` or `uuid`), plus
  * `--table` for the confirmations table, written to both the migration and the config.
  *
  * @throws {RuntimeException} An existing config or migration path cannot be inspected safely.
@@ -151,19 +151,22 @@ export async function configure(command: Configure) {
   // Sessions must precede confirmations. Place a fresh child after the last Lucid migration
   // in its directory so relative-path sorting cannot put the child before a nested parent.
   const sessionsMigration = migrations.findLast(({ name }) => hasSuffix(name, sessionsSuffix))
-  let destination: string | undefined
-  // A migration configure cannot place is skipped; the config and provider are still written.
   const refuseMigration = (reason: string) => {
     command.exitCode = 1
     command.logger.logError(
       `password_confirmations: ${reason}. The migration was not written; the stub is ${join(stubsRoot, 'migrations/create_password_confirmations_table.stub')} (see "Install the migration manually" in the README)`
     )
   }
-  if (!existingConfirmationMigration && directories.length > 1) {
-    refuseMigration(
-      'multiple migration paths on the primary connection and none holds a confirmations migration; configure with one migration directory, or install the stub manually after the Account Kit migrations'
-    )
-  } else if (!existingConfirmationMigration) {
+  let placement:
+    { state: 'existing'; migration: (typeof migrations)[number] } | { state: 'new'; path: string }
+  if (existingConfirmationMigration) {
+    placement = { state: 'existing', migration: existingConfirmationMigration }
+  } else {
+    if (directories.length > 1) {
+      return refuseMigration(
+        'multiple migration paths on the primary connection and none holds a confirmations migration; configure with one migration directory, or install the stub manually after the Account Kit migrations'
+      )
+    }
     const [directory] = directories
     const last = migrations.at(-1)?.name
     let newest = BigInt(Date.now()) - 1n
@@ -179,12 +182,11 @@ export async function configure(command: Configure) {
         : last < filename)
     const path = join(directory, filename)
     if (!followsLast || (await inspect(path, () => lstat(path)))) {
-      refuseMigration(
+      return refuseMigration(
         `cannot safely place a migration at ${path}; install the stub manually after the Account Kit migrations without renaming existing migrations`
       )
-    } else {
-      destination = path
     }
+    placement = { state: 'new', path }
   }
   const codemods = await command.createCodemods()
   codemods.overwriteExisting = false
@@ -214,8 +216,8 @@ export async function configure(command: Configure) {
     createConfigKeyMatcher('table', tableName, 'password_confirmations'),
     createConfigKeyMatcher('usersTable', usersTable, 'users'),
   ])
-  if (existingConfirmationMigration) {
-    await warnIfExistingConfigDiffers(buildMigrationPath(existingConfirmationMigration), [
+  if (placement.state === 'existing') {
+    await warnIfExistingConfigDiffers(buildMigrationPath(placement.migration), [
       `tableName = '${tableName}'`,
       `inTable('${usersTable}')`,
       userIdColumns[userIdType],
@@ -230,23 +232,24 @@ export async function configure(command: Configure) {
       'password_confirmations: run node ace configure @kevinjohn/adonisjs-account-kit first; the confirmations migration must sort after its account_sessions migration'
     )
   }
-  if (existingConfirmationMigration) {
+  if (placement.state === 'existing') {
+    const { migration } = placement
     if (
       sessionsMigration &&
-      migrations.indexOf(existingConfirmationMigration) <= migrations.indexOf(sessionsMigration)
+      migrations.indexOf(migration) <= migrations.indexOf(sessionsMigration)
     ) {
       command.logger.warning(
-        `password_confirmations: ${existingConfirmationMigration.name} must sort after ${sessionsMigration.name}; check migration history before making any changes`
+        `password_confirmations: ${migration.name} must sort after ${sessionsMigration.name}; check migration history before making any changes`
       )
     }
-    command.logger.info(`Skipped ${buildMigrationPath(existingConfirmationMigration)}`)
-  } else if (destination) {
+    command.logger.info(`Skipped ${buildMigrationPath(migration)}`)
+  } else {
     await codemods.makeUsingStub(stubsRoot, 'migrations/create_password_confirmations_table.stub', {
       migration: {
         tableName,
         usersTable,
         userIdColumn: userIdColumns[userIdType],
-        path: relative(command.app.migrationsPath(), destination),
+        path: relative(command.app.migrationsPath(), placement.path),
       },
     })
   }

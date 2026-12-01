@@ -10,7 +10,12 @@
 import string from '@adonisjs/core/helpers/string'
 import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import { isSqlIdentifier } from './sql_identifier.ts'
-import type { PasswordConfirmationsConfig, ResolvedPasswordConfirmationsConfig } from './types.ts'
+import type {
+  AuthorizeConfirmation,
+  ConfiguredPasswordConfirmationsConfig,
+  PasswordConfirmationsConfig,
+  ResolvedPasswordConfirmationsConfig,
+} from './types.ts'
 
 function invalidConfig(reason: string, cause?: unknown) {
   return new InvalidArgumentsException(`Invalid config/password_confirmations.ts: ${reason}`, {
@@ -32,7 +37,9 @@ function convertDurationToUnits(
   }
 }
 
-function resolveThrottle(throttle: PasswordConfirmationsConfig['throttle']) {
+function resolveThrottle(
+  throttle: PasswordConfirmationsConfig['throttle']
+): ResolvedPasswordConfirmationsConfig['throttle'] {
   if (throttle === false) return false
   // An absent value (undefined or null) means the default, as for every other option.
   if (
@@ -62,7 +69,8 @@ function resolveThrottle(throttle: PasswordConfirmationsConfig['throttle']) {
 }
 
 /**
- * Validates `config/password_confirmations.ts` and fills in defaults.
+ * Validates `config/password_confirmations.ts` and fills in defaults. The provider loads a
+ * required policy if the config leaves it unset.
  *
  * @throws {InvalidArgumentsException} The config or an option is invalid.
  * @example
@@ -73,8 +81,18 @@ function resolveThrottle(throttle: PasswordConfirmationsConfig['throttle']) {
  * ```
  */
 export function defineConfig(
+  config: PasswordConfirmationsConfig &
+    (
+      | { authorization: 'password-only'; authorize?: never }
+      | { authorization?: 'required'; authorize: AuthorizeConfirmation }
+    )
+): ResolvedPasswordConfirmationsConfig
+export function defineConfig(
+  config?: PasswordConfirmationsConfig
+): ConfiguredPasswordConfirmationsConfig
+export function defineConfig(
   config: PasswordConfirmationsConfig = {}
-): ResolvedPasswordConfirmationsConfig {
+): ConfiguredPasswordConfirmationsConfig {
   if (typeof config !== 'object' || config === null || Array.isArray(config)) {
     throw invalidConfig('the config must be an object')
   }
@@ -110,14 +128,14 @@ export function defineConfig(
   if (authorization === 'password-only' && authorize) {
     throw invalidConfig("authorize cannot be set with authorization: 'password-only'")
   }
-  return {
+  const settings = {
     windowMs,
     table,
     usersTable,
     readPasswordHash: config.readPasswordHash ?? undefined,
     verifyPassword: config.verifyPassword ?? undefined,
-    authorization,
-    authorize,
     throttle: resolveThrottle(config.throttle),
   }
+  if (authorization === 'password-only') return { ...settings, authorization }
+  return authorize ? { ...settings, authorization, authorize } : { ...settings, authorization }
 }

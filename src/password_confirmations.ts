@@ -103,8 +103,8 @@ function generateConfirmationId() {
 export class PasswordConfirmations {
   readonly #accountKit: PasswordConfirmationsDependencies['kit']
   readonly #db: Database
-  readonly #config: ResolvedPasswordConfirmationsConfig
   readonly #authorize?: AuthorizeConfirmation
+  readonly #config: ResolvedPasswordConfirmationsConfig
   readonly #verifyPassword: PasswordConfirmationsDependencies['verifyPassword']
   readonly #readNow: () => number
   readonly #throttle: Throttle
@@ -112,13 +112,8 @@ export class PasswordConfirmations {
   readonly #pendingRefunds = new Map<string, Set<OpenThrottleReservation>>()
 
   constructor(dependencies: PasswordConfirmationsDependencies) {
-    const { authorization, authorize } = dependencies.config
-    if (authorization === 'password-only' && authorize !== undefined) {
-      throw new RuntimeException(
-        "Invalid config/password_confirmations.ts: authorize cannot be set with authorization: 'password-only'"
-      )
-    }
-    if (authorization !== 'password-only' && typeof authorize !== 'function') {
+    const config = dependencies.config
+    if (config.authorization !== 'password-only' && typeof config.authorize !== 'function') {
       throw new RuntimeException(
         "Invalid config/password_confirmations.ts: register or configure authorize, or explicitly set authorization: 'password-only'"
       )
@@ -126,8 +121,8 @@ export class PasswordConfirmations {
 
     this.#accountKit = dependencies.kit
     this.#db = dependencies.db
-    this.#config = dependencies.config
-    this.#authorize = authorize
+    this.#config = config
+    this.#authorize = config.authorization === 'password-only' ? undefined : config.authorize
     this.#verifyPassword = dependencies.config.verifyPassword ?? dependencies.verifyPassword
     this.#readNow = dependencies.now ?? Date.now
     const throttle = dependencies.config.throttle

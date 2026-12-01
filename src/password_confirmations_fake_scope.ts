@@ -12,18 +12,20 @@ export interface PasswordConfirmationsFake extends Disposable {
   restore(): void
 }
 
+type FakeScopeState = { state: 'active'; restore: () => void } | { state: 'restored' }
+
 /** Idempotent disposable scope that clears an installed confirmation service fake once. */
 export class PasswordConfirmationsFakeScope implements PasswordConfirmationsFake {
-  #restore: (() => void) | undefined
+  #scope: FakeScopeState
 
   constructor(restore: () => void) {
-    this.#restore = restore
+    this.#scope = { state: 'active', restore }
   }
 
   restore(): void {
-    const restore = this.#restore
-    if (!restore) return
-    this.#restore = undefined
+    if (this.#scope.state === 'restored') return
+    const { restore } = this.#scope
+    this.#scope = { state: 'restored' }
     restore()
   }
 

@@ -117,18 +117,26 @@ export interface ConfirmationThrottle {
   blockDuration: string | number
 }
 
-/** `PasswordConfirmationsConfig` with every default filled in. */
-export interface ResolvedPasswordConfirmationsConfig {
+interface PasswordConfirmationsSettings {
   windowMs: number
   table: string
   usersTable: string
   readPasswordHash?: PasswordConfirmationsConfig['readPasswordHash']
   verifyPassword?: PasswordConfirmationsConfig['verifyPassword']
-  authorization: NonNullable<PasswordConfirmationsConfig['authorization']>
-  /** Required at service construction in 'required' mode. */
-  authorize?: AuthorizeConfirmation
   throttle: false | ConfirmationThrottle
 }
+
+/** Configuration with every default filled in and the required policy, if any, available. */
+export type ResolvedPasswordConfirmationsConfig = PasswordConfirmationsSettings &
+  (
+    | { authorization: 'password-only'; authorize?: never }
+    | { authorization: 'required'; authorize: AuthorizeConfirmation }
+  )
+
+/** Validated configuration before the provider loads any deferred policy. */
+export type ConfiguredPasswordConfirmationsConfig =
+  | ResolvedPasswordConfirmationsConfig
+  | (PasswordConfirmationsSettings & { authorization: 'required'; authorize?: never })
 
 /** Loads an authorization callback at service resolution. Returning undefined fails resolution. */
 export type LoadConfirmationAuthorization = () =>

@@ -26,8 +26,7 @@ async function bootWith(config: PasswordConfirmationsConfig = {}) {
 }
 
 /** Confirms the password for a new account through the container's service. */
-async function confirmThroughService(fixture: Fixture) {
-  const email = `user-${Math.random()}@x.test`
+async function confirmThroughService(fixture: Fixture, email = 'diana.prince@example.test') {
   await fixture.createUser(email, PW)
   const input = await fixture.login(email, PW)
   const service = await fixture.app.container.make('password_confirmations.manager')
@@ -164,16 +163,90 @@ test.group('PasswordConfirmationAuthorization', () => {
     }
   }).timeout(30_000)
 
-  test('password-only mode refuses to resolve with a registered policy', async ({ assert }) => {
+  test('password-only mode confirms a password without loading a registered policy', async ({
+    assert,
+  }) => {
     const fixture = await bootWith({ authorization: 'password-only' })
     try {
       const authorization = await fixture.app.container.make(PasswordConfirmationAuthorization)
-      authorization.register(() => async () => true)
+      let loads = 0
+      authorization.register(() => {
+        loads++
+        return async () => false
+      })
+      assert.equal(await confirmThroughService(fixture, 'clark.kent@example.test'), 'resolved')
+      assert.equal(loads, 0)
+    } finally {
+      await fixture.close()
+    }
+  }).timeout(30_000)
+
+  test('concurrent resolution shares an attempt, then retries a rejected loader', async ({
+    assert,
+  }) => {
+    const authorization = new PasswordConfirmationAuthorization()
+    const first = Promise.withResolvers<never>()
+    const second = Promise.withResolvers<() => Promise<boolean>>()
+    const failure = new Error('Diana Prince could not load the policy')
+    const authorize = async () => false
+    let loads = 0
+
+    authorization.register(() => (++loads === 1 ? first.promise : second.promise))
+    const attempt = authorization.resolve()
+    const concurrent = authorization.resolve()
+    assert.strictEqual(concurrent, attempt)
+    assert.throws(
+      () => authorization.register(() => authorize),
+      /authorize must be registered before PasswordConfirmations is first resolved/
+    )
+    const outcomes = Promise.allSettled([attempt, concurrent])
+    first.reject(failure)
+    assert.deepEqual(await outcomes, [
+      { status: 'rejected', reason: failure },
+      { status: 'rejected', reason: failure },
+    ])
+    assert.throws(
+      () => authorization.register(() => authorize),
+      /authorize must be registered before PasswordConfirmations is first resolved/
+    )
+    assert.equal(loads, 1)
+
+    const retry = authorization.resolve()
+    const concurrentRetry = authorization.resolve()
+    assert.strictEqual(concurrentRetry, retry)
+    second.resolve(authorize)
+    assert.deepEqual(await Promise.all([retry, concurrentRetry]), [authorize, authorize])
+    assert.strictEqual(await authorization.resolve(), authorize)
+    assert.equal(loads, 2)
+  })
+
+  test('the container retries a loader failure and then shares the authorised service', async ({
+    assert,
+  }) => {
+    const fixture = await bootWith()
+    try {
+      const authorization = await fixture.app.container.make(PasswordConfirmationAuthorization)
+      const failure = new Error('Lois Lane could not load the policy')
+      let loads = 0
+      authorization.register(() => {
+        if (++loads === 1) throw failure
+        return async () => false
+      })
+
       await assert.rejects(
         () => fixture.app.container.make('password_confirmations.manager'),
-        RuntimeException,
-        /authorize cannot be set with authorization: 'password-only'/
+        failure.message
       )
+      const [service, concurrent] = await Promise.all([
+        fixture.app.container.make('password_confirmations.manager'),
+        fixture.app.container.make('password_confirmations.manager'),
+      ])
+      assert.strictEqual(service, concurrent)
+      assert.equal(
+        await confirmThroughService(fixture, 'lois.lane@example.test'),
+        'E_PASSWORD_CONFIRMATION_FORBIDDEN'
+      )
+      assert.equal(loads, 2)
     } finally {
       await fixture.close()
     }
