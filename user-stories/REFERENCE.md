@@ -4,7 +4,7 @@ Package source baseline: `52a3ce4b3b4fd471ce86ff0d2d9cd24f4b150c66` (0.10.0). Th
 
 ## Actors and boundaries
 
-- **Signed-in account holder**: an application user whose current Account Kit sign-in is represented by `CurrentAccountInput`. The package supports Account Kit 0.14.0 with the session strategy with session management on a server-side session store ([README requirements](../README.md#supported-adonisjs-versions)); access-token authentication has no registered sign-in row and is refused.
+- **Signed-in account holder**: an application user whose current Account Kit sign-in is represented by `CurrentAccountInput`. The package supports Account Kit 0.15.0 with the session strategy with session management on a server-side session store ([README requirements](../README.md#supported-adonisjs-versions)); access-token authentication has no registered sign-in row and is refused.
 - **Host application**: owns routes, request validation, cross-site request defences, UI, operation/resource naming (`operation`/`scope`), authorisation in [`authorize`](US-CONFIRM-09-register-authorization.md), the exact `intent`, and any throttle route when package throttling is disabled. The package does not provide a browser UI or endpoints.
 - **Operator**: installs/configures the provider and migration, supplies host callbacks, and schedules pruning.
 
@@ -14,7 +14,7 @@ Package source baseline: `52a3ce4b3b4fd471ce86ff0d2d9cd24f4b150c66` (0.10.0). Th
 - Configuration: [`src/define_config.ts`](../src/define_config.ts), [`src/types.ts`](../src/types.ts), [`configure.ts`](../configure.ts).
 - Callback registration and dependency resolution: [authorization loader](../src/authorization.ts), [provider](../providers/password_confirmations_provider.ts).
 - Issuance, spending and pruning: [`src/password_confirmations.ts`](../src/password_confirmations.ts).
-- Account Kit 0.14.0 [current account and sign-in checks](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/v0.14.0/src/authentication.ts#L55-L93), [transaction and post-commit handling](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/v0.14.0/src/transaction.ts#L195-L211): `withCurrent` checks the live sign-in, revision and configured `canAccess`; it does not itself call `requireActive`. The host owns any additional verified-email policy.
+- Account Kit 0.15.0 [current account and sign-in checks](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/v0.15.0/src/authentication.ts#L55-L93), [transaction and post-commit handling](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/v0.15.0/src/transaction.ts): `withCurrent` checks the live sign-in, revision and configured `canAccess`; it does not itself call `requireActive`. The host owns any additional verified-email policy.
 - Account Kit session and credential invalidation integration: package contract and evidence in [README](../README.md#key-boundaries) and [`tests/revocation.spec.ts`](../tests/revocation.spec.ts).
 - User instructions: [README usage and host rules](../README.md#usage), [throttling and origin guidance](../README.md#rules-the-host-must-keep). No interactive guide or built-in route exists.
 
