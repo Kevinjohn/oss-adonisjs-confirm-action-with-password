@@ -6,7 +6,7 @@ As an account holder, I want confirmations tied to my current sign-in and creden
 **Access:** Current registered sign-in and unchanged credential revision are required at spend. Account Kit owns session expiry, revocation and credential updates. The sign-out guarantee needs a server-side session store, because the cookie store keeps a copied session alive ([US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md), [README requirements](../README.md#supported-adonisjs-versions)).
 **Entry:** No separate control. The host observes refusal on the next protected operation; Account Kit lifecycle operations trigger invalidation.
 **Documentation:** [README confirmation lifecycle](../README.md#key-boundaries)
-**Source:** [`consume`](../src/password_confirmations.ts), [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/v0.15.0/src/authentication.ts#L55-L93)
+**Source:** [`consume`](../src/password_confirmations.ts), [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/v0.16.0/src/authentication.ts#L56-L100)
 **Coverage:** [`tests/revocation.spec.ts`](../tests/revocation.spec.ts)
 
 ## Acceptance criteria
@@ -29,7 +29,7 @@ flowchart TD
 
 ## Code flow
 
-Scope: confirm refusal through the [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/v0.15.0/src/authentication.ts#L55-L93) or the package spend condition. The [Account Kit lifecycle contract](../README.md#key-boundaries) and linked tests identify the invalidation triggers.
+Scope: confirm refusal through the [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/v0.16.0/src/authentication.ts#L56-L100) or the package spend condition. The [Account Kit lifecycle contract](../README.md#key-boundaries) and linked tests identify the invalidation triggers.
 
 ```mermaid
 flowchart TD
