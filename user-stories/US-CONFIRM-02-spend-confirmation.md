@@ -5,7 +5,7 @@ As a signed-in account holder, I want the application to spend my confirmation w
 **Status:** Current, through the same Account Kit `withCurrent` transaction.
 **Access:** A server-side session store is required (see [US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md)). The confirmation must belong to the current account and sign-in and match `operation`, `scope`, canonical intent hash, live credential revision, and expiry. The required [host authorisation callback](US-CONFIRM-09-register-authorization.md) runs during spend. The host handles resource access separately in explicit `'password-only'` mode.
 **Entry:** Host protected operation calls `withConfirmation(input, request, run)`, or calls `consume(context, request)` inside its own `withCurrent` callback.
-**Documentation:** [README use](../README.md#usage)
+**Documentation:** [README use](../README.md#quick-example)
 **Source:** [`withConfirmation` and `consume`](../src/password_confirmations.ts)
 **Coverage:** [`tests/password_confirmations.spec.ts`](../tests/password_confirmations.spec.ts)
 
@@ -16,7 +16,7 @@ As a signed-in account holder, I want the application to spend my confirmation w
 - A missing, expired, consumed, mismatched or revoked confirmation is rejected; rollback of `run` also rolls back the spend. A request that fails binding (invalid `operation`, `scope` or `intent`, 400), has no registered sign-in, or fails host authorisation is refused before any row is updated.
 
 - If Kit reports `E_ACCOUNT_KIT_POST_COMMIT` with `committed === true`, the spend and transaction writes are already stored. The host checks the stored outcome before deciding how to respond. [README errors](../README.md#errors)
-- Both deadlines apply strictly. A larger configured window cannot extend the issued deadline and a shorter one applies immediately. Equality with either deadline refuses the spend. One conditional update must affect exactly one row, so competing callers cannot commit the same proof twice. `withConfirmation` returns the callback result and `consume` resolves without a value. The callback must write through `context.trx` for its changes to roll back with the spend.
+- Both deadlines apply strictly. A larger configured window cannot extend the issued deadline and a shorter one applies immediately. Equality with either deadline refuses the spend, as does a clock value earlier than `verified_at`. One conditional update must affect exactly one row, so competing callers cannot commit the same proof twice. `withConfirmation` returns the callback result and `consume` resolves without a value. The callback must write through `context.trx` for its changes to roll back with the spend. Keep it database-only because [Kit can retry SQLite transaction work](REFERENCE.md#kit-transaction-and-sign-in-boundary).
 
 ## User flow
 
@@ -52,7 +52,7 @@ flowchart TD
     C -->|No| C4["E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED or E_PASSWORD_CONFIRMATION_FORBIDDEN; no update"]
     C -->|Yes| C3{"Non-empty string ID?"}
     C3 -->|No| E
-    C3 -->|Yes| U["Read time and live credential revision; conditional update"]
+    C3 -->|Yes| U["Read time and live credential revision; condition update on unspent binding, matching revision and time within both windows"]
     U --> D{"exact row update count is 1?"}
     D -->|No| E["E_PASSWORD_CONFIRMATION_REQUIRED"]
     D -->|Yes| R{"Entry path?"}
@@ -65,4 +65,4 @@ flowchart TD
     G -->|Committed with follow-up error| K["Propagate Kit error; spend and protected writes remain stored"]
 ```
 
-**Code references:** [Methods](../src/password_confirmations.ts), [canonical binding](../src/intent_hash.ts), [transaction context types](../src/types.ts)
+**Code references:** [Methods](../src/password_confirmations.ts), [canonical binding](../src/intent_hash.ts), [transaction context types](../src/types.ts), [Kit account transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary)

@@ -5,7 +5,7 @@ As a signed-in account holder, I want to confirm my password for a named sensiti
 **Status:** Current, for a current Account Kit session with session management enabled.
 **Access:** Account Kit session sign-in with a server-side session store (the cookie store keeps a copied session alive after sign-out, so the sign-out guarantee in [US-CONFIRM-03](US-CONFIRM-03-revoke-confirmations.md) needs a server-side store; [README requirements](../README.md#supported-adonisjs-versions)); access tokens are refused because they have no sign-in row. Kit also applies its configured `canAccess` policy; this path does not independently require verified email. The host must protect issuance against cross-site requests with origin checks or CSRF protection before invoking the service.
 **Entry:** Host-owned issuance endpoint calls `passwordConfirmations.confirmPassword(input, request)`; the package has no HTTP control.
-**Documentation:** [README usage and host requirements](../README.md#usage)
+**Documentation:** [README usage and host requirements](../README.md#quick-example)
 **Source:** [`PasswordConfirmations.confirmPassword`](../src/password_confirmations.ts)
 **Coverage:** [`tests/password_confirmations.spec.ts`](../tests/password_confirmations.spec.ts)
 
@@ -17,7 +17,7 @@ As a signed-in account holder, I want to confirm my password for a named sensiti
 - A successful issuance and throttle reset returns `confirmationId` and `expiresAt`. The ID is opaque, generated from 128 random bits encoded as 36 hexadecimal-and-hyphen characters. The layout carries no UUID version or variant guarantee. A malformed or wrong password, stale verification, missing sign-in registry, refusal or exhausted throttle returns an error and issues nothing.
 - Default failed-attempt budget is 5 per account per minute, then a 20-minute block; `throttle: false` requires host throttling reserved before hash verification.
 
-- The service snapshots the current account input before either Kit transaction. A passwordless account, missing hash or non-string password follows the wrong-password path. The verifier runs outside the transaction. A successful check starts the window, then the service reacquires the same account, checks permission again and persists the deadline. After the transaction succeeds, it resets the limiter. A reset failure propagates after the row is committed, leaving its ID unavailable; request a fresh confirmation and let the orphan expire. The returned `expiresAt` is epoch milliseconds.
+- The service snapshots the current account input before either [Kit transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary). For a tracked session, supply its account ID, current revision (which can be `null`) and session handle. A passwordless account, missing hash or non-string password follows the wrong-password path. The verifier runs outside the transaction. A successful check starts the window, then the service reacquires the same account, checks permission again and persists the deadline. After the transaction succeeds, it resets the limiter. A reset failure propagates after the row is committed, leaving its ID unavailable; request a fresh confirmation and let the orphan expire. The returned `expiresAt` is epoch milliseconds.
 - Only the JSON projection contributes to the intent hash. Object keys sort by UTF-16 code units and array order matters. Unsupported values, sparse arrays, unsafe integers and nesting beyond depth 32 are refused. Negative zero hashes as zero. Use strings for identifiers outside the safe integer range. [Binding rules and edge cases](../tests/intent_hash.spec.ts)
 
 ## User flow
@@ -28,9 +28,10 @@ flowchart TD
     B --> C{"Input and host cross-site protection pass?"}
     C -->|No| D["Host rejects request; no service call"]
     C -->|Yes| E["Host calls confirmPassword"]
-    E --> F{"Password and authorisation accepted?"}
-    F -->|No| G["Host maps refusal or error"]
-    F -->|Yes| H["Host receives short-lived confirmation ID"]
+    E --> F{"Issuance result?"}
+    F -->|Refused| G["Host maps refusal or error"]
+    F -->|Proof committed but result unavailable| J["Ask for fresh confirmation; undelivered proof expires"]
+    F -->|Confirmation issued| H["Host receives short-lived confirmation ID"]
 ```
 
 ## Code flow
@@ -69,4 +70,4 @@ flowchart TD
     R -->|Yes| Z["Return confirmation ID and expiry to caller"]
 ```
 
-**Code references:** [Entry/service and attempt reservation](../src/password_confirmations.ts), [request binding](../src/intent_hash.ts), [return and config types](../src/types.ts)
+**Code references:** [Entry/service and attempt reservation](../src/password_confirmations.ts), [request binding](../src/intent_hash.ts), [return and config types](../src/types.ts), [Kit account transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary)
