@@ -68,7 +68,7 @@ Run the repository scripts, not the bare tools. They carry the flags used by CI.
 ## Spelling
 
 Prose is British English ("behaviour", "authorisation", "normalise", "catalogue"), and the
-framework is "AdonisJS", never "Adonis". This covers `README.md`, this file, `user-stories/`, new
+framework is "AdonisJS". This covers `README.md`, this file, `user-stories/`, new
 comments and changelog entries. Identifiers, configuration keys, file names, error codes, quoted
 framework/HTTP names, code samples and published changelog entries keep their existing spelling.
 

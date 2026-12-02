@@ -56,7 +56,7 @@ function buildThrottleKeys(userId: string | number) {
  */
 async function withHeldLimiter(
   config: PasswordConfirmationsConfig,
-  hold: Partial<Record<'decrement' | 'delete', Promise<void>>>,
+  hold: Partial<Record<'consume' | 'delete', Promise<void>>>,
   seen: Partial<Record<string, (key: string) => void>> = {}
 ) {
   const manager = await fixture.app.container.make('limiter.manager')
@@ -154,56 +154,144 @@ test.group('Wrong-password throttling', (group) => {
     }
   })
 
-  test('refunds of attempts rejected while the budget was full cannot reopen the block', async ({
+  test('a late wrong password does not increment a counter beneath an active block', async ({
     assert,
   }) => {
-    const refunds = Promise.withResolvers<void>()
-    const hashGate = Promise.withResolvers<void>()
-    const hashing = makeLimiterEntry(2)
-    const refunding = makeLimiterEntry(2)
-    const hash = await fixture.app.container.make('hash')
+    const gate = Promise.withResolvers<void>()
+    const hashing = makeLimiterEntry()
+    const manager = await fixture.app.container.make('limiter.manager')
+    const config = { requests: 1, duration: '1 minute' }
+    const limiter = manager.use({ ...config })
+    let blocks = 0
     const confirmations = await withHeldLimiter(
       {
-        throttle: { requests: 2, duration: '1 minute', blockDuration: '20 minutes' },
-        verifyPassword: async (hashed, password) => {
-          hashing.markArrival()
-          await hashGate.promise
-          return hash.verify(hashed, password)
+        throttle: config,
+        verifyPassword: async (_hashed, password) => {
+          if (password === 'gotham') {
+            hashing.markArrival()
+            await gate.promise
+          }
+          return false
         },
       },
-      { decrement: refunds.promise },
-      { decrement: refunding.markArrival }
+      {},
+      {
+        set: () => {
+          blocks++
+        },
+      }
     )
-    const { input } = await signInTestUser()
-    // Two wrong attempts hold the budget while two more are rejected; their refunds are delayed
-    // until after the wrong passwords have blocked the account.
-    const wrong = [1, 2].map(() =>
-      readCallResult(confirmations.confirmPassword(input, { ...request, password: 'nope' }))
+    const email = 'selina.kyle@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
+    const keys = buildThrottleKeys(input.userId)
+    const slow = readCallResult(
+      confirmations.confirmPassword(input, { ...request, password: 'gotham' })
     )
     await hashing.reached
-    const rejected = [1, 2].map(() =>
-      readCallResult(confirmations.confirmPassword(input, { ...request, password: PW }))
+    // Model expiry of the in-flight reservation before the next request.
+    await limiter.delete(keys.attempts)
+    const fast = readCallResult(
+      confirmations.confirmPassword(input, { ...request, password: 'nope' })
     )
-    await refunding.reached
-    hashGate.resolve()
-    assert.deepEqual(await Promise.all(wrong), [
-      'E_PASSWORD_CONFIRMATION_DENIED',
-      'E_PASSWORD_CONFIRMATION_DENIED',
-    ])
-    refunds.resolve()
-    assert.deepEqual(await Promise.all(rejected), [
-      'E_PASSWORD_CONFIRMATION_THROTTLED',
-      'E_PASSWORD_CONFIRMATION_THROTTLED',
-    ])
-    assert.equal(
-      await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
-      'E_PASSWORD_CONFIRMATION_THROTTLED'
-    )
+    assert.equal(await fast, 'E_PASSWORD_CONFIRMATION_DENIED')
+    const block = await limiter.get(keys.blocked)
+    assert.isNotNull(block)
+
+    // This attempt started before the block. Its late refusal must neither arm a second block
+    // nor recreate either counting key after the first block took over.
+    gate.resolve()
+    assert.equal(await slow, 'E_PASSWORD_CONFIRMATION_DENIED')
+    assert.isNull(await limiter.get(keys.attempts))
+    assert.isNull(await limiter.get(keys.failed))
+    const currentBlock = await limiter.get(keys.blocked)
+    assert.equal(currentBlock?.consumed, block?.consumed)
+    assert.equal(blocks, 1)
   })
 
-  test('the window runs from the password check, not from the limiter reset after it', async ({
-    assert,
-  }) => {
+  test('a block armed during reservation prevents the password check', async ({ assert }) => {
+    const reserving = makeLimiterEntry()
+    const blocked = Promise.withResolvers<void>()
+    const manager = await fixture.app.container.make('limiter.manager')
+    const config = { requests: 1, duration: '1 minute' }
+    const limiter = manager.use({ ...config })
+    let checked = false
+    const confirmations = await withHeldLimiter(
+      {
+        throttle: config,
+        verifyPassword: async () => {
+          checked = true
+          return true
+        },
+      },
+      { consume: blocked.promise },
+      { consume: reserving.markArrival }
+    )
+    const email = 'jennifer.walters@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
+    const keys = buildThrottleKeys(input.userId)
+    const issuance = readCallResult(
+      confirmations.confirmPassword(input, { ...request, password: PW })
+    )
+    await reserving.reached
+    await limiter.set(keys.blocked, 1, '20 minutes')
+    blocked.resolve()
+    assert.equal(await issuance, 'E_PASSWORD_CONFIRMATION_THROTTLED')
+    assert.isFalse(checked)
+    const attempts = await limiter.get(keys.attempts)
+    assert.equal(attempts?.consumed ?? 0, 0)
+    assert.isNotNull(await limiter.get(keys.blocked))
+  })
+
+  test('a wrong password settling during a reset leaves a counted failure', async ({ assert }) => {
+    const hashing = makeLimiterEntry()
+    const wrongPassword = Promise.withResolvers<void>()
+    const resetting = makeLimiterEntry()
+    const reset = Promise.withResolvers<void>()
+    const manager = await fixture.app.container.make('limiter.manager')
+    const config = { requests: 2, duration: '1 minute' }
+    const limiter = manager.use(config)
+    const confirmations = await withHeldLimiter(
+      {
+        throttle: config,
+        verifyPassword: async (_hashed, password) => {
+          if (password === PW) return true
+          hashing.markArrival()
+          await wrongPassword.promise
+          return false
+        },
+      },
+      { delete: reset.promise },
+      { delete: resetting.markArrival }
+    )
+    const email = 'natasha.romanoff@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
+    const keys = buildThrottleKeys(input.userId)
+    const refusal = readCallResult(
+      confirmations.confirmPassword(input, { ...request, password: 'nope' })
+    )
+    await hashing.reached
+    const issuance = readCallResult(
+      confirmations.confirmPassword(input, { ...request, password: PW })
+    )
+    await resetting.reached
+    wrongPassword.resolve()
+    // Drain the immediate continuations of the wrong password before permitting any deletion.
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    reset.resolve()
+
+    assert.deepEqual(await Promise.all([refusal, issuance]), [
+      'E_PASSWORD_CONFIRMATION_DENIED',
+      'resolved',
+    ])
+    const failures = await limiter.get(keys.failed)
+    assert.equal(failures?.consumed, 1)
+    assert.isNull(await limiter.get(keys.blocked))
+  })
+
+  test('a delayed throttle reset starts after stage two commits', async ({ assert }) => {
     const reset = Promise.withResolvers<void>()
     const resetting = makeLimiterEntry()
     const confirmations = await withHeldLimiter(
@@ -211,17 +299,142 @@ test.group('Wrong-password throttling', (group) => {
       { delete: reset.promise },
       { delete: resetting.markArrival }
     )
-    const { input } = await signInTestUser()
+    const email = 'jessica.jones@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
     const issuing = readCallResult(
       confirmations.confirmPassword(input, { ...request, password: PW })
     )
-    // The reset is requested only after the password was checked and its time recorded.
     await resetting.reached
-    // The limiter reset stalls for the whole window after the password was checked.
+    const row = await fixture.db
+      .from('password_confirmations')
+      .where('user_id', input.userId)
+      .first()
     fixture.clock.now += 2 * 60_000
     reset.resolve()
-    assert.equal(await issuing, 'E_PASSWORD_CONFIRMATION_STALE')
+    assert.isNotNull(row)
+    assert.equal(await issuing, 'resolved')
   })
+
+  for (const refusal of ['forbidden', 'stale'] as const) {
+    test(`stage two ${refusal} refusal leaves the throttle counters intact`, async ({ assert }) => {
+      const manager = await fixture.app.container.make('limiter.manager')
+      const config = { requests: 3, duration: '1 minute' }
+      const limiter = manager.use(config)
+      let authorizationChecks = 0
+      const confirmations = fixture.makePasswordConfirmations({
+        throttle: config,
+        window: '2m',
+        authorize: async () => {
+          if (++authorizationChecks !== 2) return true
+          if (refusal === 'stale') fixture.clock.now += 2 * 60_000
+          return refusal !== 'forbidden'
+        },
+      })
+      const email = `sue.storm+${refusal}@example.test`
+      await fixture.createUser(email, PW)
+      const input = await fixture.login(email, PW)
+      const keys = buildThrottleKeys(input.userId)
+      await limiter.set(keys.attempts, 1)
+      await limiter.set(keys.failed, 1)
+      assert.equal(
+        await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
+        `E_PASSWORD_CONFIRMATION_${refusal.toUpperCase()}`
+      )
+      const attempts = await limiter.get(keys.attempts)
+      const failures = await limiter.get(keys.failed)
+      assert.equal(attempts?.consumed, 2)
+      assert.equal(failures?.consumed, 1)
+      assert.lengthOf(
+        await fixture.db.from('password_confirmations').where('user_id', input.userId),
+        0
+      )
+    })
+  }
+
+  test('a failed reset leaves a concurrently armed block in place', async ({ assert }) => {
+    const verifying = makeLimiterEntry()
+    const gate = Promise.withResolvers<void>()
+    const manager = await fixture.app.container.make('limiter.manager')
+    const config = { requests: 1, duration: '1 minute' }
+    const limiter = manager.use({ ...config })
+    const email = 'ororo.munroe@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
+    const keys = buildThrottleKeys(input.userId)
+    const storeFault = new Error('failure counter deletion failed')
+    const confirmations = await withHeldLimiter(
+      {
+        throttle: config,
+        verifyPassword: async () => {
+          verifying.markArrival()
+          await gate.promise
+          return true
+        },
+      },
+      {},
+      {
+        delete: (key) => {
+          if (key === keys.failed) throw storeFault
+        },
+      }
+    )
+    const issuing = confirmations
+      .confirmPassword(input, { ...request, password: PW })
+      .catch((failure: unknown) => failure)
+    await verifying.reached
+    await limiter.set(keys.blocked, 1, '20 minutes')
+    await limiter.set(keys.failed, 1)
+    gate.resolve()
+    assert.strictEqual(await issuing, storeFault)
+    const block = await limiter.get(keys.blocked)
+    const failures = await limiter.get(keys.failed)
+    assert.equal(block?.consumed, 1)
+    assert.equal(failures?.consumed, 1)
+    assert.lengthOf(
+      await fixture.db.from('password_confirmations').where('user_id', input.userId),
+      1
+    )
+  })
+
+  for (const nextWindow of ['missing', 'started'] as const) {
+    test(`an expired limiter reservation leaves the ${nextWindow} counter untouched`, async ({
+      assert,
+    }) => {
+      const verifying = makeLimiterEntry()
+      const gate = Promise.withResolvers<void>()
+      const manager = await fixture.app.container.make('limiter.manager')
+      const config = { requests: 2, duration: '1 minute' }
+      const limiter = manager.use({ ...config })
+      const email = `scott.summers+${nextWindow}@example.test`
+      await fixture.createUser(email, PW)
+      const input = await fixture.login(email, PW)
+      const keys = buildThrottleKeys(input.userId)
+      const verifierFault = new Error('hash backend down')
+      const confirmations = fixture.makePasswordConfirmations({
+        throttle: config,
+        verifyPassword: async () => {
+          verifying.markArrival()
+          await gate.promise
+          throw verifierFault
+        },
+      })
+      if (nextWindow === 'started') await limiter.set(keys.attempts, 1, '1s')
+      const faulted = confirmations
+        .confirmPassword(input, { ...request, password: PW })
+        .catch((failure: unknown) => failure)
+      await verifying.reached
+      const attempts = await limiter.get(keys.attempts)
+      assert.equal(attempts?.consumed, nextWindow === 'started' ? 2 : 1)
+      // Model expiry of that bucket while hashing and, in one case, a new reservation.
+      await limiter.delete(keys.attempts)
+      if (nextWindow === 'started') await limiter.consume(keys.attempts)
+      gate.resolve()
+      assert.strictEqual(await faulted, verifierFault)
+      const current = await limiter.get(keys.attempts)
+      assert.equal(current?.consumed, nextWindow === 'started' ? 1 : undefined)
+    })
+  }
 
   test('a burst behind a full budget is refused, right password included', async ({ assert }) => {
     const hash = await fixture.app.container.make('hash')
@@ -506,48 +719,47 @@ test.group('Wrong-password throttling', (group) => {
     )
   })
 
-  test('a fault that settles after a correct password cannot erase a later failure', async ({
-    assert,
-  }) => {
-    const hash = await fixture.app.container.make('hash')
+  test('a fault after reset leaves the new attempt budget full', async ({ assert }) => {
     const faultGate = Promise.withResolvers<void>()
-    const hashing = makeLimiterEntry()
-    let fault = true
+    const freshGate = Promise.withResolvers<void>()
+    const oldHashing = makeLimiterEntry()
+    const freshHashing = makeLimiterEntry(3)
+    const verifierFault = new Error('hash backend down')
     const confirmations = fixture.makePasswordConfirmations({
       throttle: { requests: 3 },
-      verifyPassword: async (hashed, password) => {
-        if (fault) {
-          fault = false
-          hashing.markArrival()
+      verifyPassword: async (_hashed, password) => {
+        if (password === 'gotham') {
+          oldHashing.markArrival()
           await faultGate.promise
-          throw new Error('hash backend down')
+          throw verifierFault
         }
-        return hash.verify(hashed, password)
+        if (password === PW) return true
+        freshHashing.markArrival()
+        await freshGate.promise
+        return false
       },
     })
-    const { input } = await signInTestUser()
+    const email = 'bruce.wayne@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
     const faulting = confirmations
-      .confirmPassword(input, { ...request, password: PW })
-      .catch((e) => e)
-    await hashing.reached
-    // A correct password resets the budget while the faulting check is still in flight.
+      .confirmPassword(input, { ...request, password: 'gotham' })
+      .catch((failure: unknown) => failure)
+    await oldHashing.reached
     await confirmations.confirmPassword(input, { ...request, password: PW })
-    for (let i = 0; i < 2; i++) {
-      assert.equal(
-        await readCallResult(
-          confirmations.confirmPassword(input, { ...request, password: 'nope' })
-        ),
-        'E_PASSWORD_CONFIRMATION_DENIED'
-      )
-    }
-    // The late refund lands in the new budget. It may free a slot; it must not uncount a failure.
-    faultGate.resolve()
-    const faulted = await faulting
-    assert.equal(faulted.message, 'hash backend down')
-    assert.equal(
-      await readCallResult(confirmations.confirmPassword(input, { ...request, password: 'nope' })),
-      'E_PASSWORD_CONFIRMATION_DENIED'
+    const fresh = Array.from({ length: 3 }, () =>
+      readCallResult(confirmations.confirmPassword(input, { ...request, password: 'nope' }))
     )
+    await freshHashing.reached
+
+    faultGate.resolve()
+    assert.strictEqual(await faulting, verifierFault)
+    const lateAdmission = await readCallResult(
+      confirmations.confirmPassword(input, { ...request, password: PW })
+    )
+    freshGate.resolve()
+    assert.deepEqual(await Promise.all(fresh), Array(3).fill('E_PASSWORD_CONFIRMATION_DENIED'))
+    assert.equal(lateAdmission, 'E_PASSWORD_CONFIRMATION_THROTTLED')
     assert.equal(
       await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
       'E_PASSWORD_CONFIRMATION_THROTTLED'

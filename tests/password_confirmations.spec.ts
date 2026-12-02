@@ -255,7 +255,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.14.0', (group) => {
     )
   })
 
-  test('prune follows each stored deadline, not the pruning process window', async ({ assert }) => {
+  test('a longer pruning window still respects each stored deadline', async ({ assert }) => {
     await fixture.db.from('password_confirmations').delete()
     const { email, input } = await signInTestUser()
     const expired = await fixture
@@ -272,6 +272,152 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.14.0', (group) => {
       [live.confirmationId]
     )
     assert.notEqual(expired.confirmationId, live.confirmationId)
+  })
+
+  test('prune removes a row at its shortened live deadline', async ({ assert }) => {
+    await fixture.db.from('password_confirmations').delete()
+    const email = 'steve.rogers@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
+    const long = fixture.makePasswordConfirmations({ window: '5m', throttle: false })
+    const short = fixture.makePasswordConfirmations({ window: '2m', throttle: false })
+    const { confirmationId } = await long.confirmPassword(input, { ...request, password: PW })
+    fixture.clock.now += short.windowMs - 1
+    assert.equal(await short.prune(), 0)
+    fixture.clock.now++
+    assert.equal(
+      await readCallResult(
+        short.withConfirmation(input, { ...request, confirmationId }, async () => {})
+      ),
+      'E_PASSWORD_CONFIRMATION_REQUIRED'
+    )
+    assert.equal(await short.prune(), 1)
+  })
+
+  test('issuance removes shortened-window rows only on the current sign-in', async ({ assert }) => {
+    const email = 'diana.prince@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
+    const other = await fixture.login(email, PW)
+    const long = fixture.makePasswordConfirmations({ window: '5m', throttle: false })
+    const short = fixture.makePasswordConfirmations({ window: '2m', throttle: false })
+    const command = { ...request, password: PW }
+    const expired = await long.confirmPassword(input, command)
+    const untouched = await long.confirmPassword(other, command)
+    fixture.clock.now += short.windowMs - 1
+    const live = await long.confirmPassword(input, command)
+    fixture.clock.now++
+    const issued = await short.confirmPassword(input, command)
+
+    const ids = [expired, untouched, live, issued].map(({ confirmationId }) => confirmationId)
+    const remaining = await fixture.db
+      .from('password_confirmations')
+      .whereIn('id', ids)
+      .select('id')
+    assert.sameMembers(
+      remaining.map(({ id }) => id),
+      ids.slice(1)
+    )
+  })
+
+  test('a clock step back cannot issue or spend before verification', async ({ assert }) => {
+    const email = 'barry.allen@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
+    const verifiedAt = fixture.clock.now
+    let calls = 0
+    const confirmations = fixture.makePasswordConfirmations({
+      throttle: false,
+      authorize: async () => {
+        if (++calls === 2) fixture.clock.now--
+        return true
+      },
+    })
+    const { confirmationId, expiresAt } = await confirmations.confirmPassword(input, {
+      ...request,
+      password: PW,
+    })
+    const row = await fixture.db
+      .from('password_confirmations')
+      .where('id', confirmationId)
+      .firstOrFail()
+    assert.equal(Number(row.issued_at), verifiedAt)
+    assert.equal(Number(row.verified_at), verifiedAt)
+    assert.equal(expiresAt, verifiedAt + confirmations.windowMs)
+    const spend = { ...request, confirmationId }
+    assert.equal(
+      await readCallResult(confirmations.withConfirmation(input, spend, async () => {})),
+      'E_PASSWORD_CONFIRMATION_REQUIRED'
+    )
+    fixture.clock.now = verifiedAt
+    await confirmations.withConfirmation(input, spend, async () => {})
+    const spent = await fixture.db
+      .from('password_confirmations')
+      .where('id', confirmationId)
+      .firstOrFail()
+    assert.equal(Number(spent.consumed_at), verifiedAt)
+  })
+
+  test('stage two refuses a different sign-in returned for the same account', async ({
+    assert,
+  }) => {
+    const email = 'matt.murdock@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
+    const other = await fixture.login(email, PW)
+    const { authentication } = fixture.kit
+    const otherSignInId = await authentication.withCurrent(other, async ({ signInId }) => signInId)
+    let stages = 0
+    const confirmations = new PasswordConfirmations({
+      kit: {
+        authentication: {
+          withCurrent: (current, run) =>
+            authentication.withCurrent(current, (context) =>
+              run(++stages === 2 ? { ...context, signInId: otherSignInId } : context)
+            ),
+        } as typeof authentication,
+      },
+      db: fixture.db,
+      config: defineConfig({ authorization: 'password-only', throttle: false }),
+      verifyPassword: async () => true,
+      now: () => fixture.clock.now,
+    })
+
+    assert.equal(
+      await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
+      'E_PASSWORD_CONFIRMATION_REQUIRED'
+    )
+    assert.equal(stages, 2)
+    assert.lengthOf(
+      await fixture.db.from('password_confirmations').where('user_id', input.userId),
+      0
+    )
+  })
+
+  test('the generated migration rejects invalid confirmation timestamps', async ({ assert }) => {
+    const email = 'bruce.banner@example.test'
+    await fixture.createUser(email, PW)
+    const input = await fixture.login(email, PW)
+    const confirmations = fixture.makePasswordConfirmations({ throttle: false })
+    const { confirmationId } = await confirmations.confirmPassword(input, {
+      ...request,
+      password: PW,
+    })
+    const row = () => fixture.db.from('password_confirmations').where('id', confirmationId)
+    const issued = await row().firstOrFail()
+    const verifiedAt = Number(issued.verified_at)
+    for (const [invalid, rule] of [
+      [{ expires_at: verifiedAt }, 'expires_at > verified_at'],
+      [{ issued_at: verifiedAt - 1 }, 'issued_at >= verified_at'],
+      [{ consumed_at: verifiedAt - 1 }, 'consumed_at >= verified_at'],
+    ] as const) {
+      const error = await row()
+        .update(invalid)
+        .catch((failure: unknown) => failure)
+      assert.propertyVal(error, 'code', 'SQLITE_CONSTRAINT_CHECK')
+      assert.include((error as Error).message, rule)
+      assert.deepEqual(await row().firstOrFail(), issued)
+    }
   })
 
   test('issuance stays on the sign-in whose password was checked when the host mutates its input', async ({

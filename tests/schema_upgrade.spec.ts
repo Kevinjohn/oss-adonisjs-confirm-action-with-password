@@ -28,6 +28,7 @@ test('the documented upgrade adds expiry after the 0.1.1 create migration ran', 
         current
           .replace(/^.*The deadline returned to the client.*\n/m, '')
           .replace(/^.*table\.bigInteger\('expires_at'\).*\n/m, '')
+          .replace(/^.*table\.check\(.*\n/gm, '')
           .replaceAll('expires_at', 'verified_at')
       )
     },
