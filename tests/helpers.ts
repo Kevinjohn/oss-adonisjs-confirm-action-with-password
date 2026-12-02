@@ -56,6 +56,7 @@ export default class extends BaseSchema {
     this.schema.createTable('auth_access_tokens', (table) => {
       table.increments('id')
       table.integer('tokenable_id').notNullable()
+      table.string('type').notNullable()
     })
     // Stand-in for the protected product write.
     this.schema.createTable('effects', (table) => {
