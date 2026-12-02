@@ -36,7 +36,7 @@ flowchart TD
 
 ## Code flow
 
-Scope: package service path; HTTP request validation, origin checks and response mapping remain host-owned.
+Scope: package service path; HTTP request validation, cross-site protection and response mapping remain host-owned.
 
 ```mermaid
 flowchart TD

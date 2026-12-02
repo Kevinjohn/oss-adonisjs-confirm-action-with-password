@@ -11,8 +11,8 @@ As a signed-in account holder, I want to know when I can try my password again s
 
 ## Acceptance criteria
 
-- Issuance reserves an account-wide slot before running a password hash. Parallel checks and multiple sign-ins share the budget when they use the same limiter store. Hosts sharing a limiter store also share blocks across app instances; memory stores have separate per-process budgets. Another account keeps its own budget. [Database limiter fixtures](../tests/host_compatibility.spec.ts)
-- In-flight reservations can exhaust the budget before any wrong password completes. Completed wrong passwords count towards the block. Throttled retries leave the existing deadline intact. A correct password clears the attempt, failure and block keys. A verifier exception refunds its reservation. If refund also fails, an AggregateError carries both causes.
+- Issuance reserves an account-wide slot before running a password hash. Parallel checks and multiple sign-ins share the budget when they use the same limiter store. Hosts sharing a limiter store also share blocks across app instances; transitions are serialized per service instance, while separate processes can interleave individual store operations; memory stores have separate per-process budgets. Another account keeps its own budget. [Database limiter fixtures](../tests/host_compatibility.spec.ts)
+- In-flight reservations can exhaust the budget before any wrong password completes. Completed wrong passwords count towards the block. Throttled retries leave the existing deadline intact. A successful issuance clears the attempt, failure and block keys after commit; a reset failure propagates after the proof is saved without returning its ID. A verifier exception attempts to refund its reservation while its original budget is still eligible; it does not refund an expired or reset budget or an active block. If refund also fails, an AggregateError carries both causes.
 - The exception exposes `retryAfterSeconds`. The exception sets the HTTP `Retry-After` header and renders the negotiated response. A timed retry still requires a current sign-in, permission and the right password. With `throttle: false` the host owns its throttle rules.
 
 ## User flow
@@ -46,11 +46,13 @@ flowchart TD
     G --> H["Throw E_PASSWORD_CONFIRMATION_DENIED"]
     F -->|No| H
     E -->|Throws| I["Refund attempt; rethrow, or AggregateError if refund fails"]
-    E -->|Correct| J["Record verifiedAt; clear attempt, failure and block keys"]
-    J -->|Reset succeeds| K["Continue stage 2 issuance checks"]
+    E -->|Correct| J["Record verifiedAt; run stage 2 issuance as in US-CONFIRM-01"]
+    J -->|Stage 2 fails| Q["Propagate Kit or issuance error; see stage 2 outcomes in US-CONFIRM-01"]
+    J -->|Transaction succeeds| K["Reset attempt, failure and block keys"]
+    K -->|Reset succeeds| O["Return issued proof"]
+    K -->|Reset fails| P["Propagate limiter error; committed proof ID is unavailable"]
     F -->|Limiter fault| L
     G -->|Limiter fault| L
-    J -->|Limiter fault| L
 ```
 
 **Code references:** [Implementation](../src/password_confirmations.ts), [regression evidence](../tests/throttle.spec.ts).

@@ -1,8 +1,6 @@
 # User story catalogue
 
-Source reviewed against `feea0995cfac7db78fe30443b64cd3a952d87af9` (0.8.0), with Account Kit 0.12.0 pinned by the package. The catalogue covers account-holder, host and release-maintainer journeys. Test and example links identify evidence locations and remain outside the source review.
-
-Issuance, spending, configuration and policy registration were refreshed against main at `7e7fb8e9` (PR #133).
+Source reviewed against `52a3ce4b3b4fd471ce86ff0d2d9cd24f4b150c66` (0.10.0), with Account Kit 0.14.0 pinned by the package. The catalogue covers account-holder, host, test-author and release-maintainer journeys. Tests and examples provide supporting evidence, not runtime verification.
 
 ## Index
 
