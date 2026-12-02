@@ -35,7 +35,7 @@ As an application operator, I want to install the provider and storage so that c
 
 - `defineConfig` refuses wrong JavaScript types when the config loads, with `InvalidArgumentsException` naming the key: a config that is not an object, table names that are not strings, callbacks that are not functions and a `throttle` that is neither an object nor `false`. Top-level `undefined` and `null` use the option defaults where supplied. Within the throttle object, omitted or `undefined` fields use their defaults and `null` fields fail validation. A missing `authorize` stays unset during config validation. Invalid modes and `'password-only'` with an inline policy are rejected. A duration that fails to parse keeps the parser's error as `cause`. [Config validation](../src/define_config.ts) · [Spec](../tests/define_config.spec.ts)
 - Throttling needs `@adonisjs/limiter` registered unless `throttle` is `false`; otherwise constructing the service fails with `RuntimeException`. The provider refuses a config object without `windowMs` before resolving the authorisation loader.
-- The provider binds the package service to Account Kit, Lucid and application hash/limiter dependencies. `windowMs` exposes the resolved window in milliseconds. Direct construction takes the dependencies in the public type, including a fallback verifier and optional clock. HTTP routes, origin checks and response mapping remain host-owned.
+- The provider binds the package service to Account Kit, Lucid and application hash/limiter dependencies. `windowMs` exposes the resolved window in milliseconds. Direct construction takes the dependencies in the public type, including a fallback verifier and optional clock. HTTP routes, cross-site protection and response mapping remain host-owned.
 - Custom `readPasswordHash` and `authorize` callbacks use only their supplied transaction and avoid side effects: Account Kit may retry them. Authorisation treats the intent as read-only.
 
 - A host using string user IDs can add its own foreign key and cascade rules for resource scope. The host compatibility fixture checks isolation across scopes and continued spending on the surviving scope. The package leaves resource ownership and authorisation to the host. [Host compatibility](../tests/host_compatibility.spec.ts)
@@ -52,13 +52,13 @@ flowchart TD
     Q --> B
     K -->|Yes| M["Run migrations"]
     M --> C["Configure a policy or explicitly choose password-only and enforce permissions in host routes"]
-    C --> C1["Implement host origin and throttle rules"]
+    C --> C1["Implement host cross-site and throttle rules"]
     C1 --> D["Feature is ready for host routes"]
 ```
 
 ## Code flow
 
-Scope: setup path; HTTP request validation, origin checks and response mapping remain host-owned.
+Scope: setup path; HTTP request validation, cross-site protection and response mapping remain host-owned.
 
 ```mermaid
 flowchart TD

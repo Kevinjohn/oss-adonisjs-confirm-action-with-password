@@ -1,8 +1,6 @@
 # Capability coverage
 
-The nine existing stories and the new scoped service fake story are reconciled against package source at `feea0995cfac7db78fe30443b64cd3a952d87af9`. Linked stories identify the service methods, host responsibilities and test evidence for each path. Existing marks a story already present at the source baseline; New marks a story added in this refresh.
-
-US-CONFIRM-01, 02, 04 and 09 were refreshed against `7e7fb8e9`.
+All ten existing stories are reconciled against package source at `52a3ce4b3b4fd471ce86ff0d2d9cd24f4b150c66`. Existing marks a story present at this baseline; New means newly documented, not newly implemented.
 
 | Story                                                          | Operation                                                      | Access                                                                                | Status   | Catalogue |
 | -------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------- | --------- |
@@ -15,4 +13,4 @@ US-CONFIRM-01, 02, 04 and 09 were refreshed against `7e7fb8e9`.
 | [US-CONFIRM-07](US-CONFIRM-07-upgrade-confirmation-storage.md) | Upgrade existing confirmation storage                          | Existing host table lacks `expires_at` or still has `action` or `sign_in_id`.         | Operator | Existing  |
 | [US-CONFIRM-08](US-CONFIRM-08-verify-release-archive.md)       | Verify and release the candidate archive                       | Release workflow dispatch on main and permission to create the prerelease.            | Operator | Existing  |
 | [US-CONFIRM-09](US-CONFIRM-09-register-authorization.md)       | Configure required policy or explicit password-only mode       | Host developer who controls package config or provider boot                           | Operator | Existing  |
-| [US-CONFIRM-10](US-CONFIRM-10-fake-confirmations.md)           | Override confirmation service members in a test                | Application test author with provider registered                                      | Current  | New       |
+| [US-CONFIRM-10](US-CONFIRM-10-fake-confirmations.md)           | Override confirmation service members in a test                | Application test author with provider registered                                      | Current  | Existing  |

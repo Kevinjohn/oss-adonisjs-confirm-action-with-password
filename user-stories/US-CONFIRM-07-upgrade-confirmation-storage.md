@@ -4,7 +4,7 @@ As a host operator, I want to migrate the existing confirmations table so that t
 
 **Status:** Operator.
 **Access:** Host operator with migration access to an existing confirmations table.
-**Entry:** Inspect the table for `expires_at`, `action` and `sign_in_id`, then apply the required host migrations as part of deploying 0.8.0.
+**Entry:** Inspect the table for `expires_at`, `action` and `sign_in_id`, then apply the required host migrations before deploying the current service against older storage.
 **Documentation:** [Package installation and upgrades](../README.md#install).
 **Source:** Changelog migrations for the [stored deadline](../CHANGELOG.md#upgrade-the-confirmations-table-from-011), [operation column](../CHANGELOG.md#upgrade-the-confirmations-table-from-060) and [account session column](../CHANGELOG.md#upgrade-the-confirmations-table-from-070).
 **Coverage:** [Schema upgrade evidence](../tests/schema_upgrade.spec.ts).

@@ -54,4 +54,4 @@ flowchart TD
     U -->|Yes| R["gh release create as prerelease at workflow commit"]
 ```
 
-**Code references:** [Implementation](../bin/release_check.sh), [regression evidence](../tests/tooling/release_check.spec.ts).
+**Code references:** [Release workflow](../.github/workflows/release.yml), [package gate](../bin/release_check.sh), [consumer runner](../bin/test_packed_consumer.mjs), [host fixture](../tests/fixtures/packed_consumer/host.ts).
