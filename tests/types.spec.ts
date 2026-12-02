@@ -13,6 +13,7 @@ import type { CurrentAccountInput, Trx, UserId } from '@kevinjohn/adonisjs-accou
 import {
   defineConfig,
   type AuthorizeConfirmation,
+  type ConfiguredPasswordConfirmationsConfig,
   type ConfirmationRequest,
   type ConfirmPasswordRequest,
   type ConsumeRequest,
@@ -44,11 +45,12 @@ test.group('public types', () => {
     expectTypeOf<PasswordConfirmationsProvider>().toHaveProperty('register')
   })
 
-  test('defineConfig infers ResolvedPasswordConfirmationsConfig and callback signatures', ({
+  test('defineConfig distinguishes a deferred policy from resolved config and infers callbacks', ({
     expectTypeOf,
   }) => {
     const defaults = defineConfig()
-    expectTypeOf(defaults).toEqualTypeOf<ResolvedPasswordConfirmationsConfig>()
+    expectTypeOf(defaults).toEqualTypeOf<ConfiguredPasswordConfirmationsConfig>()
+    expectTypeOf(defaults).not.toExtend<ResolvedPasswordConfirmationsConfig>()
 
     const custom = defineConfig({
       window: '3 minutes',
@@ -65,7 +67,27 @@ test.group('public types', () => {
       },
     })
     expectTypeOf(custom).toEqualTypeOf<ResolvedPasswordConfirmationsConfig>()
-    expectTypeOf(defineConfig).parameter(0).toEqualTypeOf<PasswordConfirmationsConfig | undefined>()
+    expectTypeOf(
+      defineConfig({ authorization: 'password-only' })
+    ).toEqualTypeOf<ResolvedPasswordConfirmationsConfig>()
+    expectTypeOf<PasswordConfirmationsConfig>().toExtend<
+      NonNullable<Parameters<typeof defineConfig>[0]>
+    >()
+  })
+
+  test('direct service config forbids missing required policies and policies in password-only mode', ({
+    expectTypeOf,
+  }) => {
+    type Settings = Omit<ResolvedPasswordConfirmationsConfig, 'authorization' | 'authorize'>
+    expectTypeOf<
+      Settings & { authorization: 'required' }
+    >().not.toExtend<ResolvedPasswordConfirmationsConfig>()
+    expectTypeOf<
+      Settings & { authorization: 'password-only'; authorize: AuthorizeConfirmation }
+    >().not.toExtend<ResolvedPasswordConfirmationsConfig>()
+    expectTypeOf<
+      Extract<ResolvedPasswordConfirmationsConfig, { authorization: 'required' }>['authorize']
+    >().toEqualTypeOf<AuthorizeConfirmation>()
   })
 
   test('withConfirmation infers callback return type and types KitContext', ({ expectTypeOf }) => {

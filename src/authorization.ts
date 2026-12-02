@@ -10,8 +10,15 @@
 import { InvalidArgumentsException, RuntimeException } from '@adonisjs/core/exceptions'
 import type { AuthorizeConfirmation, LoadConfirmationAuthorization } from './types.ts'
 
+type AuthorizationState =
+  | { state: 'unregistered' }
+  | { state: 'registered'; load: LoadConfirmationAuthorization }
+  | { state: 'resolving'; pending: Promise<AuthorizeConfirmation> }
+  | { state: 'resolved'; authorize?: AuthorizeConfirmation }
+  | { state: 'failed'; load: LoadConfirmationAuthorization }
+
 /**
- * Loads an authorization callback from a host provider when PasswordConfirmations first resolves.
+ * Loads an authorisation callback from a host provider when PasswordConfirmations first resolves.
  *
  * @example
  * ```ts
@@ -32,8 +39,7 @@ import type { AuthorizeConfirmation, LoadConfirmationAuthorization } from './typ
  * ```
  */
 export class PasswordConfirmationAuthorization {
-  #load?: LoadConfirmationAuthorization
-  #resolved?: Promise<AuthorizeConfirmation | undefined>
+  #state: AuthorizationState = { state: 'unregistered' }
 
   /**
    * Registers a loader before the confirmation service is first resolved. The loader must return
@@ -49,37 +55,64 @@ export class PasswordConfirmationAuthorization {
    * ```
    */
   register(load: LoadConfirmationAuthorization): void {
-    if (this.#resolved) {
+    if (this.#state.state === 'registered') {
+      throw new RuntimeException('Password confirmation authorize is already registered')
+    }
+    if (this.#state.state !== 'unregistered') {
       throw new RuntimeException(
         'Password confirmation authorize must be registered before PasswordConfirmations is first resolved'
       )
-    }
-    if (this.#load) {
-      throw new RuntimeException('Password confirmation authorize is already registered')
     }
     if (typeof load !== 'function') {
       throw new InvalidArgumentsException(
         'Password confirmation authorize loader must be a function'
       )
     }
-    this.#load = load
+    this.#state = { state: 'registered', load }
   }
 
   /** @internal */
   resolve(): Promise<AuthorizeConfirmation | undefined> {
-    this.#resolved ??= Promise.resolve().then(async () => {
-      if (!this.#load) return undefined
-      const authorize = await this.#load()
-      if (authorize === undefined || authorize === null) {
-        throw new RuntimeException(
-          'PasswordConfirmationAuthorization did not load a password confirmation authorize callback'
-        )
+    const current = this.#state
+    switch (current.state) {
+      case 'unregistered':
+        this.#state = { state: 'resolved' }
+        return Promise.resolve(undefined)
+      case 'resolving':
+        return current.pending
+      case 'resolved':
+        return Promise.resolve(current.authorize)
+      case 'registered':
+      case 'failed': {
+        const { load } = current
+        const pending = Promise.resolve()
+          .then(load)
+          .then((authorize) => {
+            if (authorize === undefined || authorize === null) {
+              throw new RuntimeException(
+                'PasswordConfirmationAuthorization did not load a password confirmation authorize callback'
+              )
+            }
+            if (typeof authorize !== 'function') {
+              throw new InvalidArgumentsException(
+                'Password confirmation authorize must be a function'
+              )
+            }
+            return authorize
+          })
+          .then(
+            (authorize) => {
+              this.#state = { state: 'resolved', authorize }
+              return authorize
+            },
+            (error: unknown) => {
+              this.#state = { state: 'failed', load }
+              throw error
+            }
+          )
+        this.#state = { state: 'resolving', pending }
+        return pending
       }
-      if (typeof authorize !== 'function') {
-        throw new InvalidArgumentsException('Password confirmation authorize must be a function')
-      }
-      return authorize
-    })
-    return this.#resolved
+    }
   }
 }

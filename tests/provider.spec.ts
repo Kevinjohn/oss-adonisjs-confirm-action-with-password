@@ -8,10 +8,12 @@
  */
 
 import { test } from '@japa/runner'
+import { RuntimeException } from '@adonisjs/core/exceptions'
 import { PasswordConfirmations } from '../src/password_confirmations.ts'
 import { defineConfig } from '../src/define_config.ts'
 import { PasswordConfirmationAuthorization } from '../src/authorization.ts'
 import PasswordConfirmationsProvider from '../providers/password_confirmations_provider.ts'
+import type { ResolvedPasswordConfirmationsConfig } from '../src/types.ts'
 import { bootFixture } from './helpers.ts'
 
 test.group('provider and service', () => {
@@ -42,6 +44,8 @@ test.group('provider and service', () => {
       config: { get: () => config },
       container: {
         singleton: (key: unknown, factory: (resolver: unknown) => Promise<unknown>) =>
+          bindingsByKey.set(key, factory),
+        bind: (key: unknown, factory: (resolver: unknown) => Promise<unknown>) =>
           bindingsByKey.set(key, factory),
         hasBinding: () => false,
       },
@@ -80,13 +84,32 @@ test.group('provider and service', () => {
     )
   })
 
-  test('direct construction requires an authorization policy by default', ({ assert }) => {
+  test('untyped direct construction refuses a policy in password-only mode', ({ assert }) => {
+    const config = {
+      ...defineConfig({ authorization: 'password-only', throttle: false }),
+      authorize: async () => false,
+    } as unknown as ResolvedPasswordConfirmationsConfig
     assert.throws(
       () =>
         new PasswordConfirmations({
           kit: {} as never,
           db: {} as never,
-          config: defineConfig({ throttle: false }),
+          config,
+          verifyPassword: async () => true,
+        }),
+      RuntimeException,
+      /^Invalid config\/password_confirmations\.ts: authorize cannot be set with authorization: 'password-only'$/
+    )
+  })
+
+  test('untyped direct construction refuses a missing required policy', ({ assert }) => {
+    const config = defineConfig({ throttle: false }) as ResolvedPasswordConfirmationsConfig
+    assert.throws(
+      () =>
+        new PasswordConfirmations({
+          kit: {} as never,
+          db: {} as never,
+          config,
           verifyPassword: async () => true,
         }),
       /register or configure authorize/

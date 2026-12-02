@@ -18,7 +18,7 @@ import { E_PASSWORD_CONFIRMATION_THROTTLED } from '../src/errors.ts'
 import { defineConfig } from '../src/define_config.ts'
 import type { ConfirmationThrottle, PasswordConfirmationsConfig } from '../src/types.ts'
 import type { Fixture } from './helpers.ts'
-import { bootFixture, readCallResult } from './helpers.ts'
+import { bootFixture, configureDirectService, readCallResult } from './helpers.ts'
 
 const PW = 'pw-one-Original-7'
 const request = { operation: 'transfer-ownership', scope: 'company-1', intent: { toUserId: 'u2' } }
@@ -84,7 +84,7 @@ async function withHeldLimiter(
       use: ((options: ConfirmationThrottle) =>
         wrapHeldLimiter(manager.use(options))) as unknown as typeof manager.use,
     },
-    config: defineConfig({ authorization: 'password-only', ...config }),
+    config: configureDirectService(config),
     verifyPassword: (hashed, password) => hash.verify(hashed, password),
     now: () => fixture.clock.now,
   })

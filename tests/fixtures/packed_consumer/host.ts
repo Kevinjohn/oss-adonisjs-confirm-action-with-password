@@ -1,6 +1,6 @@
 // This is copied into an isolated host and typechecked against the installed release candidate.
 import assert from 'node:assert/strict'
-import { access, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ListLoader } from '@adonisjs/core/ace'
@@ -20,13 +20,14 @@ import {
 } from '@kevinjohn/adonisjs-confirm-action-with-password'
 import type { PasswordConfirmationsDependencies as RootDependencies } from '@kevinjohn/adonisjs-confirm-action-with-password'
 import type {
+  AuthorizeConfirmation,
   ConfirmationRequest,
   IssuedConfirmation,
   PasswordConfirmationsDependencies,
 } from '@kevinjohn/adonisjs-confirm-action-with-password/types'
 
 type IsAny<T> = 0 extends 1 & T ? true : false
-type AssertNotAny<T extends false> = T
+type AssertFalse<T extends false> = T
 
 const [name, version, compiler] = process.argv.slice(2)
 const root = import.meta.dirname
@@ -119,6 +120,27 @@ const ignitor = new IgnitorFactory()
     rcFileContents: { providers: [], commands: [async () => new ListLoader([Configure])] },
   })
   .create(appRoot, { importer: (specifier) => import(specifier) })
+const configDir = join(root, 'config')
+const databaseConfig = join(configDir, 'database.json')
+const originalRc = await readFile(join(root, 'adonisrc.ts'), 'utf8')
+await mkdir(configDir)
+await writeFile(
+  databaseConfig,
+  JSON.stringify({
+    connection: 'primary',
+    connections: { primary: { migrations: { paths: ['database/migrations', 'more/migrations'] } } },
+  })
+)
+await ignitor.ace().handle(['configure', name])
+assert.equal(process.exitCode, 1)
+process.exitCode = undefined
+assert.deepEqual(await readdir(configDir), ['database.json'])
+assert.equal(await readFile(join(root, 'adonisrc.ts'), 'utf8'), originalRc)
+assert.deepEqual(await readdir(join(root, 'database/migrations')), [
+  '0000000000000_create_users_table.ts',
+])
+await rm(databaseConfig)
+
 await ignitor.ace().handle(['configure', '@kevinjohn/adonisjs-account-kit'])
 assert.ok(!process.exitCode, 'Account Kit configure failed')
 const kernel = await readFile(join(root, 'start/kernel.ts'), 'utf8')
@@ -198,9 +220,22 @@ try {
   const service = await app.container.make('password_confirmations.manager')
   const { default: publicService } =
     await import('@kevinjohn/adonisjs-confirm-action-with-password/services/main')
-  type ServiceIsTyped = AssertNotAny<IsAny<typeof publicService>>
-  type ContainerServiceIsTyped = AssertNotAny<IsAny<typeof service>>
-  type DependencyConfigIsTyped = AssertNotAny<IsAny<PasswordConfirmationsDependencies['config']>>
+  type ServiceIsTyped = AssertFalse<IsAny<typeof publicService>>
+  type ContainerServiceIsTyped = AssertFalse<IsAny<typeof service>>
+  type DependencyConfigIsTyped = AssertFalse<IsAny<PasswordConfirmationsDependencies['config']>>
+  type ResolvedConfig = PasswordConfirmationsDependencies['config']
+  type ConfigSettings = Omit<ResolvedConfig, 'authorization' | 'authorize'>
+  type RequiredWithoutPolicy = ConfigSettings & { authorization: 'required' }
+  type PasswordOnlyWithPolicy = ConfigSettings & {
+    authorization: 'password-only'
+    authorize: AuthorizeConfirmation
+  }
+  type RequiredPolicyIsEnforced = AssertFalse<
+    RequiredWithoutPolicy extends ResolvedConfig ? true : false
+  >
+  type PasswordOnlyIsExclusive = AssertFalse<
+    PasswordOnlyWithPolicy extends ResolvedConfig ? true : false
+  >
   assert.ok(service instanceof PasswordConfirmations)
   assert.equal(service, publicService)
   assert.equal(service.windowMs, generatedConfig.windowMs)
@@ -248,8 +283,8 @@ try {
     input,
     consumeRequest,
     async ({ trx, account }, confirmed) => {
-      type TransactionIsTyped = AssertNotAny<IsAny<typeof trx>>
-      type AccountIdIsTyped = AssertNotAny<IsAny<typeof account.id>>
+      type TransactionIsTyped = AssertFalse<IsAny<typeof trx>>
+      type AccountIdIsTyped = AssertFalse<IsAny<typeof account.id>>
       assert.equal(confirmed, authorized[2])
       assert.ok(Object.isFrozen(confirmed.intent))
       assert.deepEqual(confirmed, request)
@@ -258,7 +293,7 @@ try {
       return { accountId: account.id, written: true as const }
     }
   )
-  type ResultIsTyped = AssertNotAny<IsAny<typeof result>>
+  type ResultIsTyped = AssertFalse<IsAny<typeof result>>
   const written: true = result.written
   assert.ok(written)
   assert.equal(String(result.accountId), String(input.userId))

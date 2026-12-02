@@ -13,7 +13,10 @@ import { AccountKit } from '@kevinjohn/adonisjs-account-kit'
 import { PasswordConfirmations } from '../src/password_confirmations.ts'
 import { PasswordConfirmationAuthorization } from '../src/authorization.ts'
 import { PasswordConfirmationsFakes } from '../src/password_confirmations_fakes.ts'
-import type { ResolvedPasswordConfirmationsConfig } from '../src/types.ts'
+import type {
+  ConfiguredPasswordConfirmationsConfig,
+  ResolvedPasswordConfirmationsConfig,
+} from '../src/types.ts'
 
 declare module '@adonisjs/core/types' {
   interface ContainerBindings {
@@ -21,7 +24,7 @@ declare module '@adonisjs/core/types' {
   }
 }
 
-/** Registers the confirmation service and the authorization loader used by host providers. */
+/** Registers the confirmation service and the authorisation loader used by host providers. */
 export default class PasswordConfirmationsProvider {
   constructor(protected app: ApplicationService) {}
 
@@ -31,8 +34,10 @@ export default class PasswordConfirmationsProvider {
       () => new PasswordConfirmationAuthorization()
     )
     this.app.container.singleton(PasswordConfirmationsFakes, () => new PasswordConfirmationsFakes())
-    this.app.container.singleton('password_confirmations.manager', async (resolver) => {
-      const config = this.app.config.get<ResolvedPasswordConfirmationsConfig | undefined>(
+    const makeService = async (
+      resolver: ReturnType<ApplicationService['container']['createResolver']>
+    ) => {
+      const config = this.app.config.get<ConfiguredPasswordConfirmationsConfig | undefined>(
         'password_confirmations'
       )
       if (!config?.windowMs) {
@@ -40,12 +45,24 @@ export default class PasswordConfirmationsProvider {
           'Invalid config/password_confirmations.ts: export default defineConfig({...})'
         )
       }
-      const authorization = await resolver.make(PasswordConfirmationAuthorization)
-      const authorize = await authorization.resolve()
-      if (authorize !== undefined && config.authorize) {
-        throw new RuntimeException(
-          'Invalid config/password_confirmations.ts: authorize is set in both the config and PasswordConfirmationAuthorization'
-        )
+      let resolved: ResolvedPasswordConfirmationsConfig
+      if (config.authorization === 'password-only') {
+        resolved = { ...config }
+      } else {
+        const authorization = await resolver.make(PasswordConfirmationAuthorization)
+        const registered = await authorization.resolve()
+        if (registered !== undefined && config.authorize !== undefined) {
+          throw new RuntimeException(
+            'Invalid config/password_confirmations.ts: authorize is set in both the config and PasswordConfirmationAuthorization'
+          )
+        }
+        const authorize = config.authorize ?? registered
+        if (authorize === undefined) {
+          throw new RuntimeException(
+            "Invalid config/password_confirmations.ts: register or configure authorize, or explicitly set authorization: 'password-only'"
+          )
+        }
+        resolved = { ...config, authorize }
       }
       const hash = await resolver.make('hash')
       // Without the limiter provider, let the constructor explain the throttle requirement.
@@ -57,11 +74,22 @@ export default class PasswordConfirmationsProvider {
         limiter,
         kit: await resolver.make(AccountKit),
         db: await resolver.make('lucid.db'),
-        config: { ...config, authorize: config.authorize ?? authorize },
+        config: resolved,
         verifyPassword: (hashed, password) => hash.verify(hashed, password),
       })
       const fakes = await resolver.make(PasswordConfirmationsFakes)
       return fakes.wrap(service)
+    }
+
+    // The container's singleton binding caches rejections. Share construction here so a later
+    // resolution can retry a loader that failed, while successful lookups keep the same service.
+    let pending: Promise<PasswordConfirmations> | undefined
+    this.app.container.bind('password_confirmations.manager', (resolver) => {
+      pending ??= makeService(resolver).catch((error: unknown) => {
+        pending = undefined
+        throw error
+      })
+      return pending
     })
   }
 }

@@ -30,7 +30,8 @@ transaction as your write.
 - **Non-blocking hash verification.** Reads the password hash under the Account Kit lock, verifies
   outside the transaction, then rechecks and issues.
 - **Test fakes included.** Override methods per test via `fakePasswordConfirmations(app, ...)` from
-  `@kevinjohn/adonisjs-confirm-action-with-password/testing`.
+  `@kevinjohn/adonisjs-confirm-action-with-password/testing`. An explicit `undefined` override
+  delegates to the real member.
 
 ## Install
 
@@ -45,9 +46,21 @@ node ace migration:run
 ```
 
 Run `configure` after Account Kit's so the `password_confirmations` migration sorts after
-`account_sessions`. Configure the [authorisation mode](#authorisation) before resolving the
-service. Upgrading from an older pre-release? Check the schema upgrade notes in
+`account_sessions`. If the configure command cannot safely place the migration, it exits with
+an error before writing the config or registering the provider. Install the migration stub in
+the correct order and rerun `configure`. Configure the [authorisation mode](#authorisation)
+before resolving the service. Upgrading from an older pre-release? Check the schema upgrade notes in
 [CHANGELOG.md](CHANGELOG.md).
+
+### Install the migration manually
+
+When the primary connection uses multiple migration paths or the filenames prevent automatic
+placement, use the stub path printed by `configure`. Copy the stub into one of the primary
+connection's migration paths as a TypeScript file whose name ends in
+`_create_password_confirmations_table.ts` and sorts after the Account Kit sessions migration.
+Remove the stub's initial `exports` block and substitute the chosen table names and the
+`user_id` column declaration for the template expressions. Match the user ID type from the
+Account Kit migration. Rerun `configure` with the matching flags, then run `node ace migration:run`.
 
 <a id="usage"></a>
 
@@ -186,11 +199,11 @@ keep the protected write on that context's transaction.
 #### Registering callbacks from a provider
 
 To load `authorize` on first use, leave it unset in the generated config and register a loader in
-a host provider's `boot()`. The loader runs once when the confirmation service first resolves
-and must return an authorisation callback.
+a host provider's `boot()`. The loader must return an authorisation callback. Concurrent
+resolutions share a single load, and a later container lookup retries a failed load.
 Add the host provider to `adonisrc.ts` before any provider whose `boot()` resolves the service.
 Setting `authorize` in both places throws a `RuntimeException` on service resolution. Password-only
-mode also rejects a configured or registered policy.
+mode rejects an inline policy and skips registered loaders.
 
 ```ts
 // providers/package_callbacks_provider.ts
