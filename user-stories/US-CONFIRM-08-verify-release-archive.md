@@ -3,7 +3,7 @@
 As a package maintainer, I want to exercise the exact release archive in installed hosts so that consumers receive the bytes validated by the release gate.
 
 **Status:** Operator.
-**Access:** Release workflow dispatch on main and permission to create the prerelease.
+**Access:** The GitHub workflow requires dispatch on main and release permission. The local gate requires the candidate checkout and its installed dependencies.
 **Entry:** Dispatch the release workflow, or exercise its package gate locally with bash bin/release_check.sh.
 **Documentation:** [Package guide](../README.md)
 **Source:** [Implementation](../bin/release_check.sh)
@@ -34,7 +34,7 @@ Scope: release workflow and common local package gate, including the runner hand
 
 ```mermaid
 flowchart TD
-    A["Workflow dispatch"] --> B{"Exact commit on main has successful checks.yml evidence?"}
+    A["Workflow dispatch"] --> B{"Exact main commit has an eligible checks.yml run and successful checks job?"}
     B -->|No| X["Stop; no publication"]
     B -->|Yes| C{"release_check.sh: tag and changelog valid?"}
     L["Local bash bin/release_check.sh"] --> C

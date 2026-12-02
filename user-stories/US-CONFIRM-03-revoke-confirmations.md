@@ -6,14 +6,14 @@ As an account holder, I want confirmations tied to my current sign-in and creden
 **Access:** Current registered sign-in and unchanged credential revision are required at spend. Account Kit owns session expiry, revocation and credential updates. The sign-out guarantee needs a server-side session store, because the cookie store keeps a copied session alive ([US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md), [README requirements](../README.md#supported-adonisjs-versions)).
 **Entry:** No separate control. The host observes refusal on the next protected operation; Account Kit lifecycle operations trigger invalidation.
 **Documentation:** [README confirmation lifecycle](../README.md#key-boundaries)
-**Source:** [`consume`](../src/password_confirmations.ts), [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/v0.16.0/src/authentication.ts#L56-L100)
+**Source:** [`consume`](../src/password_confirmations.ts), [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/354d2c10ce6b8c2fb1125003dab86ccbacbc2328/src/authentication.ts#L318-L355)
 **Coverage:** [`tests/revocation.spec.ts`](../tests/revocation.spec.ts)
 
 ## Acceptance criteria
 
-- Password change/reset, sign-out, session revocation, restriction changes, completed email change, account deletion, expiry, and a new sign-in in the same browser end outstanding confirmations in the lifecycle cases exercised by the linked revocation spec.
+- Password change/reset, sign-out, session revocation, restriction changes, completed email change, account deletion, sign-in expiry, and a new sign-in that supplies the previous handle end outstanding confirmations in the lifecycle cases exercised by the linked revocation spec.
 - Spending requires the live credential revision and same live sign-in; otherwise the service refuses before or during confirmation consumption. Recover with an eligible sign-in, then fresh password confirmation; a deleted account cannot issue new proof.
-- A custom guard passes the current account input to `authentication.revokeCredential` on sign-out and the previous session handle on replacement. Omitting them can leave a live registry row and its proof until expiry or revision change. The single-connection SQLite fixture also exercises a spend that starts before revocation and commits first. [Sign-out upgrade note](../CHANGELOG.md)
+- A custom guard passes the current account input to `authentication.revokeCredential` on sign-out and the previous session handle through `previousHandle` on replacement. The registry check rejects expired sessions, including when a configured absolute expiry has passed ahead of the stored idle deadline. Omitting them can leave a live registry row and its proof until expiry or revision change. The single-connection SQLite fixture also exercises a spend that starts before revocation and commits first. [Sign-out upgrade note](../CHANGELOG.md)
 
 ## User flow
 
@@ -29,7 +29,7 @@ flowchart TD
 
 ## Code flow
 
-Scope: confirm refusal through the [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/v0.16.0/src/authentication.ts#L56-L100) or the package spend condition. The [Account Kit lifecycle contract](../README.md#key-boundaries) and linked tests identify the invalidation triggers.
+Scope: confirm refusal through the [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/354d2c10ce6b8c2fb1125003dab86ccbacbc2328/src/authentication.ts#L318-L355) or the package spend condition. The [Account Kit lifecycle contract](../README.md#key-boundaries) and linked tests identify the invalidation triggers.
 
 ```mermaid
 flowchart TD
@@ -43,4 +43,4 @@ flowchart TD
     D -->|Yes| F["Continue the spending transaction as in US-CONFIRM-02"]
 ```
 
-**Code references:** [Spend check](../src/password_confirmations.ts), [shared spend flow](US-CONFIRM-02-spend-confirmation.md#code-flow), [session boundary](../README.md#key-boundaries), [revocation spec](../tests/revocation.spec.ts)
+**Code references:** [Spend check](../src/password_confirmations.ts), [shared spend flow](US-CONFIRM-02-spend-confirmation.md#code-flow), [session boundary](../README.md#key-boundaries), [revocation spec](../tests/revocation.spec.ts), [Kit sign-in revocation](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/354d2c10ce6b8c2fb1125003dab86ccbacbc2328/src/authentication.ts#L413-L439), [registry expiry](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/354d2c10ce6b8c2fb1125003dab86ccbacbc2328/src/session_tracking.ts#L57-L77)

@@ -6,7 +6,7 @@ As an application test author, I want to install scoped service overrides so tha
 **Access:** Application test author with the package provider registered on the application under test.
 **Entry:** Import `fakePasswordConfirmations` from `@kevinjohn/adonisjs-confirm-action-with-password/testing` and call `fakePasswordConfirmations(app, overrides)`.
 **Documentation:** [Test fakes](../README.md#why-use-it).
-**Source:** [Testing entry](../src/testing/main.ts), [provider](../providers/password_confirmations_provider.ts), [fake registry](../src/password_confirmations_fakes.ts).
+**Source:** [Testing entry](../src/testing/main.ts), [provider](../providers/password_confirmations_provider.ts), [fake registry](../src/password_confirmations_fakes.ts), [disposable handle](../src/password_confirmations_fake_scope.ts).
 **Coverage:** [Fake service tests](../tests/testing.spec.ts).
 
 ## Acceptance criteria

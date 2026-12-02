@@ -4,7 +4,7 @@ As a host application developer, I want to choose where operation permissions ar
 
 **Status:** Operator.
 **Access:** Host developer who controls package config or provider boot. Provider registration requires access to the AdonisJS container before the service is first resolved.
-**Entry:** Set `authorize` in `config/password_confirmations.ts` or call `register(load)` on the `PasswordConfirmationAuthorization` class binding in a host provider's `boot()`.
+**Entry:** Set `authorize` or `authorization: 'password-only'` in `config/password_confirmations.ts`, or register a loader using the `PasswordConfirmationAuthorization` class binding in a host provider's `boot()`.
 **Documentation:** [Registering callbacks from a provider](../README.md#registering-callbacks-from-a-provider).
 **Source:** [Authorization](../src/authorization.ts), [provider](../providers/password_confirmations_provider.ts).
 **Coverage:** [Authorization integration tests](../tests/authorization.spec.ts).
@@ -12,7 +12,7 @@ As a host application developer, I want to choose where operation permissions ar
 ## Acceptance criteria
 
 - The generated config sets `authorization: 'required'` and accepts a policy from either the config or a registered loader. Configure preserves an existing config on reruns.
-- `register(load)` takes one zero-argument loader that returns the callback or `undefined` synchronously or through a promise. List the host provider before any provider whose `boot()` resolves `PasswordConfirmations`. The class rejects a second registration and rejects registration after resolution begins. In required mode, concurrent resolutions share the pending load. The class caches a successfully loaded callback. A later container lookup retries a failed load.
+- `register(load)` takes one zero-argument loader that must return the callback synchronously or through a promise for the required policy to resolve. List the host provider before any provider whose `boot()` resolves `PasswordConfirmations`. The class rejects a second registration and rejects registration after registry resolution begins. In required mode, concurrent resolutions share the pending load. The class caches a successfully loaded callback. A later container lookup retries a failed load.
 - Service resolution fails with `RuntimeException` if a registered loader returns `undefined` or `null`, if both sources supply a callback, or if required mode lacks a policy. An invalid loader result of any other type fails with `InvalidArgumentsException`.
 - A host that handles access checks separately can explicitly choose `authorization: 'password-only'`. An inline policy in that mode raises `InvalidArgumentsException` during `defineConfig`. The provider skips registered loaders in that mode.
 - The authorisation callback receives `KitContext` and the frozen canonical `{ operation, scope, intent }`. It runs in the Kit transaction at both issuance stages and during spend. Only literal `true` permits the operation. Use the supplied transaction for reads and keep the callback safe to rerun.

@@ -5,14 +5,14 @@ As an application operator, I want to remove spent and expired confirmations so 
 **Status:** Operator.
 **Access:** Application scheduler/operator invokes the public service's `prune()` method.
 **Entry:** Host scheduler calls `passwordConfirmations.prune()`; no package command or scheduler is provided.
-**Documentation:** [README use](../README.md#usage)
+**Documentation:** [README use](../README.md#quick-example)
 **Source:** [`PasswordConfirmations.prune`](../src/password_confirmations.ts)
 **Coverage:** [`tests/password_confirmations.spec.ts`](../tests/password_confirmations.spec.ts)
 
 ## Acceptance criteria
 
 - `prune()` deletes consumed rows and rows at or past either their stored `expires_at` deadline or `verified_at` plus the current configured window. Shortening the window applies immediately; lengthening it cannot extend the stored deadline.
-- The method returns the number of deleted rows. The host chooses and schedules a cadence appropriate to its storage and operations.
+- The method returns the number of deleted rows from one unpaginated delete against the configured table. The host chooses and schedules a cadence appropriate to its storage and operations.
 
 - Equality with either deadline qualifies for deletion. Running the operation again returns zero if there are no further qualifying rows. Issuance also cleans spent or expired rows for that sign-in only.
 
