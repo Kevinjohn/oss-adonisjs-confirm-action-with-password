@@ -3,7 +3,7 @@
 As a signed-in account holder, I want the application to spend my confirmation with the exact operation it is bound to so that the proof cannot be reused or spent with a different change.
 
 **Status:** Current, through the same Account Kit `withCurrent` transaction.
-**Access:** A server-side session store is required (see [US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md)). The confirmation must belong to the current account and sign-in and match `operation`, `scope`, canonical intent hash, live credential revision, and expiry. The required [host authorisation callback](US-CONFIRM-09-register-authorization.md) runs during spend. The host handles resource access separately in explicit `'password-only'` mode.
+**Access:** A server-side session store is required (see [US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md)). The confirmation must belong to the current account and sign-in and match `operation`, `scope`, canonical intent hash, live credential revision, and expiry. A registered sign-in is required in both modes. In required mode, the [host authorisation callback](US-CONFIRM-09-register-authorization.md) must return literal `true`. Explicit `'password-only'` mode forbids a configured `authorize` callback and skips any registered loader. The host checks resource access in the protected transaction.
 **Entry:** Host protected operation calls `withConfirmation(input, request, run)`, or calls `consume(context, request)` inside its own `withCurrent` callback.
 **Documentation:** [README use](../README.md#quick-example)
 **Source:** [`withConfirmation` and `consume`](../src/password_confirmations.ts)
@@ -11,7 +11,7 @@ As a signed-in account holder, I want the application to spend my confirmation w
 
 ## Acceptance criteria
 
-- The host sends a non-empty confirmation ID and the same 1–255 character `operation`/`scope` strings plus the required canonicalisable JSON intent. The ID is opaque. An outstanding legacy UUID proof can still be spent if it satisfies the same checks. The host owns the form and route.
+- The host sends a non-empty confirmation ID and the same `operation` and `scope` strings, each 1–255 UTF-16 code units, plus the required canonicalisable JSON intent. The ID is opaque. An outstanding legacy UUID proof can still be spent if it satisfies the same checks. The host owns the form and route.
 - A matching live confirmation is marked consumed before `run`. The mark and host change share the Kit transaction. In `withConfirmation`, `run(context, confirmed)` receives the same deeply frozen canonical `{ operation, scope, intent }` used for binding and passed to the configured policy. Use `confirmed` as the source for the protected write. A direct `consume` snapshots and validates its own request and returns no snapshot. A `run` that returns normally commits the spend even if its own update affects no rows.
 - A missing, expired, consumed, mismatched or revoked confirmation is rejected; rollback of `run` also rolls back the spend. A request that fails binding (invalid `operation`, `scope` or `intent`, 400), has no registered sign-in, or fails host authorisation is refused before any row is updated.
 
@@ -44,13 +44,18 @@ flowchart TD
     S -->|Valid request| B{"authentication.withCurrent accepts snapshotted input?"}
     S -->|Invalid request| C2
     B -->|No| X["Kit refusal before consume"]
-    B -->|Yes| C{"#consume: sign-in registered and configured authorize allows canonical request?"}
+    B -->|Yes| C{"#consume: registry sign-in ID present?"}
     A2["Caller already inside withCurrent calls consume(context, request)"] --> A3["buildConfirmationBinding validates, freezes and hashes in caller transaction"]
     A3 -->|Valid request| C
     A3 -->|Invalid request| C2
     C2["E_PASSWORD_CONFIRMATION_INVALID_REQUEST (400); no update"]
-    C -->|No| C4["E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED or E_PASSWORD_CONFIRMATION_FORBIDDEN; no update"]
-    C -->|Yes| C3{"Non-empty string ID?"}
+    C -->|No| C4["Throw E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED"]
+    C -->|Yes| A4{"Configured authorization mode?"}
+    A4 -->|Password-only| C3
+    A4 -->|Required| A5{"authorize returns literal true for canonical request?"}
+    A5 -->|Returns any other value| C5["Throw E_PASSWORD_CONFIRMATION_FORBIDDEN"]
+    A5 -->|Throws| C6["Propagate policy error before updating the row"]
+    A5 -->|Yes| C3{"Non-empty string ID?"}
     C3 -->|No| E
     C3 -->|Yes| U["Read time and live credential revision; condition update on unspent binding, matching revision and time within both windows"]
     U --> D{"exact row update count is 1?"}
