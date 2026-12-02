@@ -56,6 +56,7 @@ export default class extends BaseSchema {
     this.schema.createTable('auth_access_tokens', (table) => {
       table.increments('id')
       table.integer('tokenable_id').notNullable()
+      table.string('type').notNullable()
     })
     // Stand-in for the protected product write.
     this.schema.createTable('effects', (table) => {
@@ -192,7 +193,7 @@ export interface Fixture {
   close(): Promise<void>
 }
 
-/** Boots a real AdonisJS app with Lucid, the limiter, Account Kit 0.15.0 and this package. */
+/** Boots a real AdonisJS app with Lucid, the limiter, Account Kit 0.16.0 and this package. */
 export async function bootFixture(
   options: {
     strategy?: 'session' | 'access_tokens'

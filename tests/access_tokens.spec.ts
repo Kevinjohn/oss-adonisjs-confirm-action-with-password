@@ -18,7 +18,7 @@ test('the real Kit with access tokens gives no sign-in row, so confirmations ref
     const userId = await fixture.createUser('token@x.test', 'pw-one-Original-7')
     const [tokenId] = await fixture.db
       .table('auth_access_tokens')
-      .insert({ tokenable_id: userId })
+      .insert({ tokenable_id: userId, type: 'auth_token' })
       .returning('id')
     const input = { userId, tokenId: typeof tokenId === 'object' ? tokenId.id : tokenId }
     // The Kit accepts the token: this is a valid signed-in caller.
