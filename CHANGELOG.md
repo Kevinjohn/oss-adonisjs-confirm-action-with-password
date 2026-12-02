@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-02
+
+- Require Account Kit `0.15.0` exactly. Upgrade the packages together.
+
 - Prune confirmations after a shorter configured window takes effect. New confirmation tables
   enforce timestamp ordering, and issuance handles backwards clock steps.
 - Recheck the original sign-in and commit the confirmation before resetting the wrong-password

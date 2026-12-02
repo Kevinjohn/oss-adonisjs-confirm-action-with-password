@@ -1,6 +1,6 @@
 # User story catalogue
 
-Source reviewed against `52a3ce4b3b4fd471ce86ff0d2d9cd24f4b150c66` (0.10.0), with Account Kit 0.14.0 pinned by the package. The catalogue covers account-holder, host, test-author and release-maintainer journeys. Tests and examples provide supporting evidence, not runtime verification.
+Source reviewed against `52a3ce4b3b4fd471ce86ff0d2d9cd24f4b150c66` (0.10.0), with Account Kit 0.14.0 pinned at that baseline. The current package requires Account Kit 0.15.0. The catalogue covers account-holder, host, test-author and release-maintainer journeys. Tests and examples provide supporting evidence, not runtime verification.
 
 ## Index
 
