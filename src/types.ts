@@ -69,7 +69,10 @@ export type AuthorizeConfirmation = (
 
 /** Options for `config/password_confirmations.ts`. */
 export interface PasswordConfirmationsConfig {
-  /** How long a confirmation stays spendable after the password check. Default `'5m'`. */
+  /**
+   * How long a confirmation stays spendable after the password check. Default `'5m'`. A duration
+   * string such as `'5m'`, or a whole number of milliseconds. Throttle durations count seconds.
+   */
   window?: string | number
   /** The confirmations table. Default `password_confirmations`. */
   table?: string

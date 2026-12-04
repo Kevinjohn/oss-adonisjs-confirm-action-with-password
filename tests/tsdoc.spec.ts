@@ -60,4 +60,9 @@ test.group('shipped TSDoc', () => {
       assert.include(prose, 'spend rolls back', member)
     }
   })
+
+  test('the window option names the unit of a number', async ({ assert }) => {
+    const doc = await readTsDoc('src/types.ts', 'PasswordConfirmationsConfig', 'window')
+    assert.include(readProse(doc), 'a whole number of milliseconds')
+  })
 })

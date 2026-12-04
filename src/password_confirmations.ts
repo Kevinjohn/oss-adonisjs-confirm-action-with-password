@@ -152,7 +152,14 @@ export class PasswordConfirmations {
     }
   }
 
-  /** How long a confirmation stays spendable after the password check, in milliseconds. */
+  /**
+   * How long a confirmation stays spendable after the password check, in milliseconds.
+   *
+   * @example
+   * ```ts
+   * const windowSeconds = passwordConfirmations.windowMs / 1000
+   * ```
+   */
   get windowMs() {
     return this.#config.windowMs
   }

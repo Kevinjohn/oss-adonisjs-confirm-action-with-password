@@ -125,7 +125,7 @@ validate options and fill in defaults.
 
 | Option                | Default or purpose                                                                                                                                                                                                     |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `window`              | `'5m'` from password verification to the spend deadline                                                                                                                                                                |
+| `window`              | `'5m'` from password verification to the spend deadline. A duration string, or a whole number of milliseconds.                                                                                                         |
 | `table`, `usersTable` | `password_confirmations` and `users`. Keep them aligned with the migration.                                                                                                                                            |
 | `readPasswordHash`    | Reads `usersTable.password` through the Account Kit transaction.                                                                                                                                                       |
 | `verifyPassword`      | Uses the app's hash service. Supply the comparison used by your adapter if it differs.                                                                                                                                 |
@@ -135,9 +135,10 @@ validate options and fill in defaults.
 
 The confirmation stores an expiry when issued. Shortening `window` applies immediately to
 existing confirmations. Lengthening it preserves every stored deadline.
-The tuning durations for throttling accept strings such as `'1 minute'` or whole seconds. An
-invalid option passed to `defineConfig` throws `InvalidArgumentsException`. A missing or invalid
-service configuration throws `RuntimeException` when the service is resolved.
+A numeric `window` counts milliseconds, while the tuning durations for throttling accept strings
+such as `'1 minute'` or whole seconds. An invalid option passed to `defineConfig` throws
+`InvalidArgumentsException`. A missing or invalid service configuration throws `RuntimeException`
+when the service is resolved.
 
 ### Custom password storage
 
