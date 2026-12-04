@@ -86,4 +86,14 @@ test.group('shipped TSDoc', () => {
     assert.include(prose, "app.container.make('password_confirmations.manager')")
     assert.include(prose, 'restart the process')
   })
+
+  test('blockDuration states what a limiter store fault while arming leaves behind', async ({
+    assert,
+  }) => {
+    const prose = readProse(
+      await readTsDoc('src/types.ts', 'ConfirmationThrottle', 'blockDuration')
+    )
+    assert.include(prose, 'the account stays refused until the counting `duration` ends')
+    assert.include(prose, 'a longer block is lost')
+  })
 })

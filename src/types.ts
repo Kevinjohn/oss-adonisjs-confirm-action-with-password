@@ -113,6 +113,8 @@ export interface PasswordConfirmationsConfig {
    * Failed password confirmations allowed per account through the app's `@adonisjs/limiter`
    * before it is blocked. Default 5 per minute, then blocked for 20 minutes (Account Kit's sign-in
    * identity budget). `false` turns throttling off; the host must then throttle the route.
+   * Arming a block takes separate limiter writes: a store failure between them surfaces as the
+   * store error and can leave the account refused until `duration` ends (see `blockDuration`).
    */
   throttle?: false | Partial<ConfirmationThrottle>
 }
@@ -122,7 +124,13 @@ export interface ConfirmationThrottle {
   requests: number
   /** A duration string such as `'1 minute'`, or a whole number of seconds. At least one second. */
   duration: string | number
-  /** A duration string such as `'20 minutes'`, or a whole number of seconds. At least one second. */
+  /**
+   * A duration string such as `'20 minutes'`, or a whole number of seconds. At least one second.
+   * Arming the block writes the block, then clears the counters, one key at a time. If the limiter
+   * store fails while clearing them, the block still lifts after `blockDuration`, but the account
+   * stays refused until the counting `duration` ends. If the block write itself fails, the
+   * counters refuse until `duration` ends and a longer block is lost.
+   */
   blockDuration: string | number
 }
 
