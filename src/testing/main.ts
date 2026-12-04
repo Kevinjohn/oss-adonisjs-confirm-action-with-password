@@ -17,6 +17,13 @@ export type { PasswordConfirmationsFake, PasswordConfirmationsOverrides }
 /**
  * Installs a scoped test fake on the application's confirmation service so both container lookups
  * and `services/main` delegate overridden members while unoverridden members call the real service.
+ *
+ * @example
+ * ```ts
+ * import { fakePasswordConfirmations } from '@kevinjohn/adonisjs-confirm-action-with-password/testing'
+ *
+ * using fake = await fakePasswordConfirmations(app, { consume: async () => {} })
+ * ```
  */
 export async function fakePasswordConfirmations(
   app: ApplicationService,

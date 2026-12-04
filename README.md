@@ -116,7 +116,8 @@ call `passwordConfirmations.consume(context, ...)`.
   issue and spend; keep mail/HTTP side effects outside the transaction.
 - **Session auth only.** Access tokens have no sign-in row and are refused with
   `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED`. Use a shared limiter store in multi-process
-  deployments.
+  deployments, and keep their clocks synchronised: each process judges issuance, spend and prune
+  by its own clock.
 
 ## Configuration and host contracts
 
@@ -125,7 +126,7 @@ validate options and fill in defaults.
 
 | Option                | Default or purpose                                                                                                                                                                                                     |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `window`              | `'5m'` from password verification to the spend deadline                                                                                                                                                                |
+| `window`              | `'5m'` from password verification to the spend deadline. A duration string, or a whole number of milliseconds.                                                                                                         |
 | `table`, `usersTable` | `password_confirmations` and `users`. Keep them aligned with the migration and with Account Kit's users table.                                                                                                         |
 | `readPasswordHash`    | Reads `usersTable.password` through the Account Kit transaction, for the row whose `id` and `email` match the account. Without such a row and hash it throws `RuntimeException`.                                       |
 | `verifyPassword`      | Uses the app's hash service. Supply the comparison used by your adapter if it differs.                                                                                                                                 |
@@ -135,9 +136,10 @@ validate options and fill in defaults.
 
 The confirmation stores an expiry when issued. Shortening `window` applies immediately to
 existing confirmations. Lengthening it preserves every stored deadline.
-The tuning durations for throttling accept strings such as `'1 minute'` or whole seconds. An
-invalid option passed to `defineConfig` throws `InvalidArgumentsException`. A missing or invalid
-service configuration throws `RuntimeException` when the service is resolved.
+A numeric `window` counts milliseconds, while the tuning durations for throttling accept strings
+such as `'1 minute'` or whole seconds. An invalid option passed to `defineConfig` throws
+`InvalidArgumentsException`. A missing or invalid service configuration throws `RuntimeException`
+when the service is resolved.
 
 ### Custom password storage
 
@@ -196,13 +198,18 @@ export default defineConfig({ authorization: 'password-only' })
 Keep `authorize`, `readPasswordHash` and the protected callback on the supplied `trx`. SQLite
 may retry these callbacks, so send mail or make HTTP calls outside them. To call `consume`
 directly, pass the active context from `kit.authentication.withCurrent` inside its callback, and
-keep the protected write on that context's transaction.
+keep the protected write on that context's transaction. An Account Kit method that opens its own
+transaction, such as `emailPasswordManagement.changePassword`, throws inside these callbacks
+("Account kit transactions cannot be nested"). Let the error propagate so the spend rolls back;
+catching it and returning commits the spend without the operation.
 
 #### Registering callbacks from a provider
 
 To load `authorize` on first use, leave it unset in the generated config and register a loader in
 a host provider's `boot()`. The loader must return an authorisation callback. Concurrent
-resolutions share a single load, and a later container lookup retries a failed load.
+resolutions share a single load, and a later container lookup retries a failed load. An import
+of `services/main` does not: it resolves once after boot, and if that fails, every import in the
+process fails with the same error until a restart.
 Add the host provider to `adonisrc.ts` before any provider whose `boot()` resolves the service.
 Setting `authorize` in both places throws a `RuntimeException` on service resolution. Password-only
 mode rejects an inline policy and never loads a registered loader. It accepts the registration
@@ -270,7 +277,10 @@ which stage was reached:
 A successful issuance clears the throttle after Account Kit commits. If the limiter store fails
 during that reset, `confirmPassword()` propagates the store error and the saved confirmation ID
 is unavailable to the caller. It expires on its own. If the clock moves back before a
-confirmation's verification time, spending returns `E_PASSWORD_CONFIRMATION_REQUIRED`.
+confirmation's verification time, spending returns `E_PASSWORD_CONFIRMATION_REQUIRED`. The same
+applies across processes: one whose clock is behind the issuer's refuses a fresh confirmation
+until it catches up, and accepts it up to the skew past its deadline. A pruner whose clock is
+ahead removes rows up to the skew early.
 
 ## Companion ecosystem
 

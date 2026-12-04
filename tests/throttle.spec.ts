@@ -350,6 +350,94 @@ test.group('Wrong-password throttling', (group) => {
     })
   }
 
+  test('a store fault while arming a block leaves the account refused until the counting window ends', async ({
+    assert,
+  }) => {
+    const manager = await fixture.app.container.make('limiter.manager')
+    const config = { requests: 1, duration: '4s', blockDuration: '1s' }
+    const limiter = manager.use({ requests: config.requests, duration: config.duration })
+    const { input } = await signInTestUser()
+    const keys = buildThrottleKeys(input.userId)
+    const storeFault = new Error('attempt counter deletion failed')
+    let isFaulting = true
+    const confirmations = await withHeldLimiter(
+      { throttle: config },
+      {},
+      {
+        delete: (key) => {
+          if (isFaulting && key === keys.attempts) throw storeFault
+        },
+      }
+    )
+    const armedAt = Date.now()
+    const arming = await confirmations
+      .confirmPassword(input, { ...request, password: 'nope' })
+      .catch((failure: unknown) => failure)
+    isFaulting = false
+    // The block was written before the failed deletion, which surfaces as the store error.
+    assert.strictEqual(arming, storeFault)
+    assert.isNotNull(await limiter.get(keys.blocked))
+    const attempts = await limiter.get(keys.attempts)
+    assert.equal(attempts?.consumed, 1)
+    // The 1 s block has lifted, but the saturated counter still refuses the right password.
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    assert.isNull(await limiter.get(keys.blocked))
+    assert.equal(
+      await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
+      'E_PASSWORD_CONFIRMATION_THROTTLED'
+    )
+    // Once the 4 s counting window ends, the same password succeeds.
+    await new Promise((resolve) => setTimeout(resolve, armedAt + 4_500 - Date.now()))
+    assert.equal(
+      await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
+      'resolved'
+    )
+  })
+
+  test('a store fault clearing the failure counter lets the next wrong password re-arm the block', async ({
+    assert,
+  }) => {
+    const manager = await fixture.app.container.make('limiter.manager')
+    const config = { requests: 2, duration: '4s', blockDuration: '1s' }
+    const limiter = manager.use({ requests: config.requests, duration: config.duration })
+    const { input } = await signInTestUser()
+    const keys = buildThrottleKeys(input.userId)
+    const storeFault = new Error('failure counter deletion failed')
+    let isFaulting = true
+    const confirmations = await withHeldLimiter(
+      { throttle: config },
+      {},
+      {
+        delete: (key) => {
+          if (isFaulting && key === keys.failed) throw storeFault
+        },
+      }
+    )
+    assert.equal(
+      await readCallResult(confirmations.confirmPassword(input, { ...request, password: 'nope' })),
+      'E_PASSWORD_CONFIRMATION_DENIED'
+    )
+    const arming = await confirmations
+      .confirmPassword(input, { ...request, password: 'nope' })
+      .catch((failure: unknown) => failure)
+    isFaulting = false
+    assert.strictEqual(arming, storeFault)
+    assert.isNull(await limiter.get(keys.attempts))
+    const failures = await limiter.get(keys.failed)
+    assert.equal(failures?.consumed, 2)
+    // After the 1 s block lifts, one wrong password inside the counting window arms it again.
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    assert.isNull(await limiter.get(keys.blocked))
+    assert.equal(
+      await readCallResult(confirmations.confirmPassword(input, { ...request, password: 'nope' })),
+      'E_PASSWORD_CONFIRMATION_DENIED'
+    )
+    assert.equal(
+      await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
+      'E_PASSWORD_CONFIRMATION_THROTTLED'
+    )
+  })
+
   test('a failed reset leaves a concurrently armed block in place', async ({ assert }) => {
     const verifying = makeLimiterEntry()
     const gate = Promise.withResolvers<void>()

@@ -92,6 +92,11 @@ function generateConfirmationId() {
  * the active Kit transaction and rolls back with the protected write. Pruning uses the database
  * directly, independently of the account lock.
  *
+ * Every process judges issuance, spend and prune by its own clock, so keep the clocks of all
+ * processes that share the confirmations table synchronised. A process behind the issuer refuses
+ * the confirmation with `E_PASSWORD_CONFIRMATION_REQUIRED` until it catches up, and accepts it up
+ * to the skew past its deadline. A pruner ahead of the others removes rows up to the skew early.
+ *
  * @example
  * ```ts
  * import { PasswordConfirmations } from '@kevinjohn/adonisjs-confirm-action-with-password'
@@ -152,7 +157,14 @@ export class PasswordConfirmations {
     }
   }
 
-  /** How long a confirmation stays spendable after the password check, in milliseconds. */
+  /**
+   * How long a confirmation stays spendable after the password check, in milliseconds.
+   *
+   * @example
+   * ```ts
+   * const windowSeconds = passwordConfirmations.windowMs / 1000
+   * ```
+   */
   get windowMs() {
     return this.#config.windowMs
   }
@@ -306,7 +318,11 @@ export class PasswordConfirmations {
       if (failures.consumed < config.requests || (await this.#readBlock(limiter, keys))) return
 
       await limiter.set(keys.blockKey, 1, config.blockDuration)
-      // A block shorter than the counting window must end on its own deadline.
+      // A block shorter than the counting window must end on its own deadline. The limiter writes
+      // one key at a time. If the attempt deletion fails, its saturated counter refuses a correct
+      // password until the counting window ends, after a shorter block lifts. If the failure
+      // deletion fails, the next wrong password in the window arms the block again. If the block
+      // write above fails, the counters refuse until the window ends and the longer block is lost.
       await this.#clearAttemptCounter(limiter, keys)
       await limiter.delete(keys.failureKey)
     })
@@ -380,7 +396,9 @@ export class PasswordConfirmations {
    * A successful commit resets the throttle. A limiter storage error during reset propagates
    * even though the confirmation row has already been issued.
    *
-   * @throws {AggregateError} The password verifier threw and refunding the reserved attempt also failed.
+   * @throws {AggregateError} The password verifier threw and refunding the reserved attempt also
+   * failed, or passed on from Account Kit when the work of either Kit transaction and its cleanup
+   * both failed.
    * @throws {RuntimeException} With the default hash reader, `usersTable` has no row with the
    * account's ID and email and a stored hash. Nothing is charged to the throttle.
    * @example
@@ -493,6 +511,10 @@ export class PasswordConfirmations {
    * caller passes besides the confirmation and request can widen its binding. The host remains
    * responsible for resource permission. The spend rolls back with the caller's transaction.
    *
+   * Write the protected operation through `context.trx`. An Account Kit method that opens its own
+   * transaction throws inside the callback ("Account kit transactions cannot be nested"). Let that
+   * error propagate so the spend rolls back; catching it and returning commits the spend.
+   *
    * @example
    * ```ts
    * await kit.authentication.withCurrent(input, async (context) => {
@@ -552,6 +574,13 @@ export class PasswordConfirmations {
    * Prefer this over calling `consume` directly. Use the frozen canonical request passed
    * to the callback as the source for the protected write.
    *
+   * The callback runs inside an Account Kit transaction: write through `context.trx`. An Account
+   * Kit method that opens its own transaction throws there ("Account kit transactions cannot be
+   * nested"). Let that error propagate so the spend rolls back; catching it and returning commits
+   * the spend without the operation.
+   *
+   * @throws {AggregateError} Passed on from Account Kit when the spend or the callback fails and the
+   * transaction cleanup fails too.
    * @example
    * ```ts
    * await passwordConfirmations.withConfirmation(

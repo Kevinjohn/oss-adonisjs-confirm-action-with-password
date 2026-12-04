@@ -22,7 +22,10 @@ export interface PasswordConfirmationsDependencies {
   verifyPassword: (hashed: string, password: string) => Promise<boolean>
   /** The app's limiter manager; required unless `throttle` is false. */
   limiter?: Pick<LimiterManager<any>, 'use'>
-  /** Epoch milliseconds. Injectable for tests. */
+  /**
+   * Epoch milliseconds. Injectable for tests. Issuance, spend and prune each read this clock, so
+   * keep it synchronised across every process that shares the confirmations table.
+   */
   now?: () => number
 }
 
@@ -58,7 +61,10 @@ export interface ConsumeRequest extends ConfirmationRequest {
 /** Returned by `confirmPassword`. */
 export interface IssuedConfirmation {
   confirmationId: string
-  /** When the confirmation stops being spendable, as epoch milliseconds. */
+  /**
+   * When the confirmation stops being spendable, as epoch milliseconds by the issuing process's
+   * clock. Another process judges it by its own clock, so clock skew moves it by that much.
+   */
   expiresAt: number
 }
 
@@ -70,7 +76,10 @@ export type AuthorizeConfirmation = (
 
 /** Options for `config/password_confirmations.ts`. */
 export interface PasswordConfirmationsConfig {
-  /** How long a confirmation stays spendable after the password check. Default `'5m'`. */
+  /**
+   * How long a confirmation stays spendable after the password check. Default `'5m'`. A duration
+   * string such as `'5m'`, or a whole number of milliseconds. Throttle durations count seconds.
+   */
   window?: string | number
   /** The confirmations table. Default `password_confirmations`. */
   table?: string
@@ -111,6 +120,8 @@ export interface PasswordConfirmationsConfig {
    * Failed password confirmations allowed per account through the app's `@adonisjs/limiter`
    * before it is blocked. Default 5 per minute, then blocked for 20 minutes (Account Kit's sign-in
    * identity budget). `false` turns throttling off; the host must then throttle the route.
+   * Arming a block takes separate limiter writes: a store failure between them surfaces as the
+   * store error and leaves partial state until `duration` ends (see `blockDuration`).
    */
   throttle?: false | Partial<ConfirmationThrottle>
 }
@@ -120,7 +131,15 @@ export interface ConfirmationThrottle {
   requests: number
   /** A duration string such as `'1 minute'`, or a whole number of seconds. At least one second. */
   duration: string | number
-  /** A duration string such as `'20 minutes'`, or a whole number of seconds. At least one second. */
+  /**
+   * A duration string such as `'20 minutes'`, or a whole number of seconds. At least one second.
+   * Arming the block writes the block, then clears the attempt counter, then the failure counter,
+   * one key at a time. A limiter store failure there surfaces as the store error. If clearing the
+   * attempt counter fails and the block ends inside the counting `duration`, a correct password
+   * is refused until that window ends. If clearing the failure counter fails, the next wrong
+   * password within the window arms the block again. If the block write itself fails, the
+   * counters refuse until the window ends and a longer block is lost.
+   */
   blockDuration: string | number
 }
 
