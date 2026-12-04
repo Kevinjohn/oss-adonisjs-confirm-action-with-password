@@ -77,4 +77,13 @@ test.group('shipped TSDoc', () => {
     )
     assert.include(prose, 'E_PASSWORD_CONFIRMATION_REQUIRED')
   })
+
+  test('services/main says a failed resolution fails the import until a restart', async ({
+    assert,
+  }) => {
+    const prose = readProse(await readTsDoc('services/main.ts', 'passwordConfirmations'))
+    assert.include(prose, 'importing this module fails for the life of the process')
+    assert.include(prose, "app.container.make('password_confirmations.manager')")
+    assert.include(prose, 'restart the process')
+  })
 })

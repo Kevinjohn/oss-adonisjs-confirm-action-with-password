@@ -205,7 +205,9 @@ catching it and returning commits the spend without the operation.
 
 To load `authorize` on first use, leave it unset in the generated config and register a loader in
 a host provider's `boot()`. The loader must return an authorisation callback. Concurrent
-resolutions share a single load, and a later container lookup retries a failed load.
+resolutions share a single load, and a later container lookup retries a failed load. An import
+of `services/main` does not: it resolves once after boot, and if that fails, every import in the
+process fails with the same error until a restart.
 Add the host provider to `adonisrc.ts` before any provider whose `boot()` resolves the service.
 Setting `authorize` in both places throws a `RuntimeException` on service resolution. Password-only
 mode rejects an inline policy and skips registered loaders.
