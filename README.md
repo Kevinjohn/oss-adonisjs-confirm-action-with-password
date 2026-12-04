@@ -194,7 +194,10 @@ export default defineConfig({ authorization: 'password-only' })
 Keep `authorize`, `readPasswordHash` and the protected callback on the supplied `trx`. SQLite
 may retry these callbacks, so send mail or make HTTP calls outside them. To call `consume`
 directly, pass the active context from `kit.authentication.withCurrent` inside its callback, and
-keep the protected write on that context's transaction.
+keep the protected write on that context's transaction. An Account Kit method that opens its own
+transaction, such as `emailPasswordManagement.changePassword`, throws inside these callbacks
+("Account kit transactions cannot be nested"). Let the error propagate so the spend rolls back;
+catching it and returning commits the spend without the operation.
 
 #### Registering callbacks from a provider
 

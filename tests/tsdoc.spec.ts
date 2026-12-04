@@ -10,6 +10,11 @@
 import { test } from '@japa/runner'
 import { readTsDoc, type TsDoc } from './helpers/tsdoc.ts'
 
+/** The description with each run of whitespace, line breaks included, as one space. */
+function readProse(doc: TsDoc) {
+  return doc.description.replaceAll(/\s+/g, ' ')
+}
+
 /** The text of every tag with this name. */
 function readTags(doc: TsDoc, name: string) {
   return doc.tags.filter((tag) => tag.name === name).map((tag) => tag.text)
@@ -42,5 +47,17 @@ test.group('shipped TSDoc', () => {
       examples.some((example) => example.trim().startsWith('```ts\n' + importLine + '\n')),
       JSON.stringify(examples)
     )
+  })
+
+  test('withConfirmation and consume say the callback cannot open an Account Kit transaction', async ({
+    assert,
+  }) => {
+    for (const member of ['withConfirmation', 'consume']) {
+      const doc = await readTsDoc('src/password_confirmations.ts', 'PasswordConfirmations', member)
+      const prose = readProse(doc)
+      assert.include(prose, 'context.trx', member)
+      assert.include(prose, 'Account kit transactions cannot be nested', member)
+      assert.include(prose, 'spend rolls back', member)
+    }
   })
 })

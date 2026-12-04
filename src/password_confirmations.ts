@@ -485,6 +485,10 @@ export class PasswordConfirmations {
    * caller passes besides the confirmation and request can widen its binding. The host remains
    * responsible for resource permission. The spend rolls back with the caller's transaction.
    *
+   * Write the protected operation through `context.trx`. An Account Kit method that opens its own
+   * transaction throws inside the callback ("Account kit transactions cannot be nested"). Let that
+   * error propagate so the spend rolls back; catching it and returning commits the spend.
+   *
    * @example
    * ```ts
    * await kit.authentication.withCurrent(input, async (context) => {
@@ -543,6 +547,11 @@ export class PasswordConfirmations {
    * Spends the confirmation and runs the protected operation in one account transaction.
    * Prefer this over calling `consume` directly. Use the frozen canonical request passed
    * to the callback as the source for the protected write.
+   *
+   * The callback runs inside an Account Kit transaction: write through `context.trx`. An Account
+   * Kit method that opens its own transaction throws there ("Account kit transactions cannot be
+   * nested"). Let that error propagate so the spend rolls back; catching it and returning commits
+   * the spend without the operation.
    *
    * @throws {AggregateError} Passed on from Account Kit when the spend or the callback fails and the
    * transaction cleanup fails too.

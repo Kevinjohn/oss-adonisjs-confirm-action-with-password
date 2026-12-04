@@ -503,6 +503,39 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.16.0', (group) => {
     )
   })
 
+  test('an Account Kit transaction opened inside withConfirmation rolls the spend back', async ({
+    assert,
+  }) => {
+    const confirmations = fixture.makePasswordConfirmations()
+    const { input } = await signInTestUser()
+    const { confirmationId } = await confirmations.confirmPassword(input, {
+      ...request,
+      password: PW,
+    })
+    const nested = confirmations.withConfirmation(
+      input,
+      { ...request, confirmationId },
+      async () => {
+        await fixture.kit.emailPasswordManagement.changePassword({
+          actorId: input.userId,
+          currentPassword: PW,
+          newPassword: PW2,
+          keepCurrent: { sessionHandle: input.sessionHandle },
+        })
+      }
+    )
+    await assert.rejects(() => nested, /Account kit transactions cannot be nested/)
+    // The password did not change, and the refused spend left the confirmation spendable.
+    assert.equal(
+      await confirmations.withConfirmation(
+        input,
+        { ...request, confirmationId },
+        async () => 'spent'
+      ),
+      'spent'
+    )
+  })
+
   test('a password change during the hash refuses stage 2', async ({ assert }) => {
     const { input } = await signInTestUser()
     const hash = await fixture.app.container.make('hash')
