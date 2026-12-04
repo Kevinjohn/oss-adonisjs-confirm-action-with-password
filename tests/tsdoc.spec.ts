@@ -65,4 +65,16 @@ test.group('shipped TSDoc', () => {
     const doc = await readTsDoc('src/types.ts', 'PasswordConfirmationsConfig', 'window')
     assert.include(readProse(doc), 'a whole number of milliseconds')
   })
+
+  test('the service states that processes sharing the table need synchronised clocks', async ({
+    assert,
+  }) => {
+    const doc = await readTsDoc('src/password_confirmations.ts', 'PasswordConfirmations')
+    const prose = readProse(doc)
+    assert.include(
+      prose,
+      'keep the clocks of all processes that share the confirmations table synchronised'
+    )
+    assert.include(prose, 'E_PASSWORD_CONFIRMATION_REQUIRED')
+  })
 })

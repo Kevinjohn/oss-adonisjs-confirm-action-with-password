@@ -21,7 +21,10 @@ export interface PasswordConfirmationsDependencies {
   verifyPassword: (hashed: string, password: string) => Promise<boolean>
   /** The app's limiter manager; required unless `throttle` is false. */
   limiter?: Pick<LimiterManager<any>, 'use'>
-  /** Epoch milliseconds. Injectable for tests. */
+  /**
+   * Epoch milliseconds. Injectable for tests. Issuance, spend and prune each read this clock, so
+   * keep it synchronised across every process that shares the confirmations table.
+   */
   now?: () => number
 }
 
@@ -57,7 +60,10 @@ export interface ConsumeRequest extends ConfirmationRequest {
 /** Returned by `confirmPassword`. */
 export interface IssuedConfirmation {
   confirmationId: string
-  /** When the confirmation stops being spendable, as epoch milliseconds. */
+  /**
+   * When the confirmation stops being spendable, as epoch milliseconds by the issuing process's
+   * clock. Another process judges it by its own clock, so clock skew moves it by that much.
+   */
   expiresAt: number
 }
 

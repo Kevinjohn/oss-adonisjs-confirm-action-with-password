@@ -116,7 +116,8 @@ call `passwordConfirmations.consume(context, ...)`.
   issue and spend; keep mail/HTTP side effects outside the transaction.
 - **Session auth only.** Access tokens have no sign-in row and are refused with
   `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED`. Use a shared limiter store in multi-process
-  deployments.
+  deployments, and keep their clocks synchronised: each process judges issuance, spend and prune
+  by its own clock.
 
 ## Configuration and host contracts
 
@@ -270,7 +271,10 @@ which stage was reached:
 A successful issuance clears the throttle after Account Kit commits. If the limiter store fails
 during that reset, `confirmPassword()` propagates the store error and the saved confirmation ID
 is unavailable to the caller. It expires on its own. If the clock moves back before a
-confirmation's verification time, spending returns `E_PASSWORD_CONFIRMATION_REQUIRED`.
+confirmation's verification time, spending returns `E_PASSWORD_CONFIRMATION_REQUIRED`. The same
+applies across processes: one whose clock is behind the issuer's refuses a fresh confirmation
+until it catches up, and accepts it up to the skew past its deadline. A pruner whose clock is
+ahead removes rows up to the skew early.
 
 ## Companion ecosystem
 

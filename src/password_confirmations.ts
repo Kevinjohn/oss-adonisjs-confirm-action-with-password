@@ -92,6 +92,11 @@ function generateConfirmationId() {
  * the active Kit transaction and rolls back with the protected write. Pruning uses the database
  * directly, independently of the account lock.
  *
+ * Every process judges issuance, spend and prune by its own clock, so keep the clocks of all
+ * processes that share the confirmations table synchronised. A process behind the issuer refuses
+ * the confirmation with `E_PASSWORD_CONFIRMATION_REQUIRED` until it catches up, and accepts it up
+ * to the skew past its deadline. A pruner ahead of the others removes rows up to the skew early.
+ *
  * @example
  * ```ts
  * import { PasswordConfirmations } from '@kevinjohn/adonisjs-confirm-action-with-password'
