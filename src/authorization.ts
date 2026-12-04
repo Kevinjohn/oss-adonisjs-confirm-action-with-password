@@ -8,6 +8,7 @@
  */
 
 import { InvalidArgumentsException, RuntimeException } from '@adonisjs/core/exceptions'
+import { debugAuthorization } from './debug.ts'
 import type { AuthorizeConfirmation, LoadConfirmationAuthorization } from './types.ts'
 
 type AuthorizationState =
@@ -16,9 +17,17 @@ type AuthorizationState =
   | { state: 'resolving'; pending: Promise<AuthorizeConfirmation> }
   | { state: 'resolved'; authorize?: AuthorizeConfirmation }
   | { state: 'failed'; load: LoadConfirmationAuthorization }
+  | { state: 'skipped' }
+
+function reportIgnoredLoader() {
+  debugAuthorization("authorization: 'password-only' never loads the registered authorize loader")
+}
 
 /**
  * Loads an authorisation callback from a host provider when PasswordConfirmations first resolves.
+ * In `authorization: 'password-only'` mode a registered loader is never loaded: registration is
+ * accepted before or after the service resolves, and
+ * `NODE_DEBUG=confirm-action-with-password:authorization` reports the ignored loader.
  *
  * @example
  * ```ts
@@ -43,10 +52,12 @@ export class PasswordConfirmationAuthorization {
 
   /**
    * Registers a loader before the confirmation service is first resolved. The loader must return
-   * the policy callback at resolution.
+   * the policy callback at resolution. In password-only mode the loader is never loaded, before or
+   * after resolution; `NODE_DEBUG=confirm-action-with-password:authorization` reports it.
    *
    * @throws {InvalidArgumentsException} The loader is not a function.
-   * @throws {RuntimeException} A loader was already registered or resolution has started.
+   * @throws {RuntimeException} A loader was already registered, or resolution has started in
+   * required mode.
    * @example
    * ```ts
    * authorization.register(() => async ({ account, trx }, { scope }) =>
@@ -55,6 +66,15 @@ export class PasswordConfirmationAuthorization {
    * ```
    */
   register(load: LoadConfirmationAuthorization): void {
+    if (this.#state.state === 'skipped') {
+      if (typeof load !== 'function') {
+        throw new InvalidArgumentsException(
+          'Password confirmation authorize loader must be a function'
+        )
+      }
+      reportIgnoredLoader()
+      return
+    }
     if (this.#state.state === 'registered') {
       throw new RuntimeException('Password confirmation authorize is already registered')
     }
@@ -71,6 +91,13 @@ export class PasswordConfirmationAuthorization {
     this.#state = { state: 'registered', load }
   }
 
+  /** @internal Password-only mode never loads a policy; reports a loader it ignores. */
+  skip(): void {
+    const { state } = this.#state
+    if (state === 'registered') reportIgnoredLoader()
+    if (state === 'registered' || state === 'unregistered') this.#state = { state: 'skipped' }
+  }
+
   /** @internal */
   resolve(): Promise<AuthorizeConfirmation | undefined> {
     const current = this.#state
@@ -82,6 +109,8 @@ export class PasswordConfirmationAuthorization {
         return current.pending
       case 'resolved':
         return Promise.resolve(current.authorize)
+      case 'skipped':
+        return Promise.resolve(undefined)
       case 'registered':
       case 'failed': {
         const { load } = current

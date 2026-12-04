@@ -7,16 +7,48 @@
  * file that was distributed with this source code.
  */
 
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { test } from '@japa/runner'
 import { PasswordConfirmationAuthorization } from '../src/authorization.ts'
 import { InvalidArgumentsException, RuntimeException } from '@adonisjs/core/exceptions'
 import type { Fixture } from './helpers.ts'
 import { bootFixture, readCallResult } from './helpers.ts'
+import { captureChildOutput, collectExit } from './helpers/child_process.ts'
 import { defineConfig } from '../src/define_config.ts'
 import type { PasswordConfirmationsConfig } from '../src/types.ts'
 
 const PW = 'pw-one-Original-7'
 const request = { operation: 'transfer-ownership', scope: 'company-1', intent: {} }
+
+/**
+ * Registers a loader before and after the provider resolves the service in password-only mode, in
+ * a process started with `NODE_DEBUG`, since `debuglog` reads it only at startup.
+ */
+const passwordOnlyRegistrationScript = `
+import { PasswordConfirmationAuthorization } from './src/authorization.ts'
+import { defineConfig } from './src/define_config.ts'
+import { bootFixture } from './tests/helpers.ts'
+
+let loads = 0
+const load = () => {
+  loads++
+  return async () => true
+}
+for (const order of ['register-then-resolve', 'resolve-then-register']) {
+  const fixture = await bootFixture()
+  try {
+    fixture.app.config.set('password_confirmations', defineConfig({ authorization: 'password-only' }))
+    const authorization = await fixture.app.container.make(PasswordConfirmationAuthorization)
+    if (order === 'register-then-resolve') authorization.register(load)
+    await fixture.app.container.make('password_confirmations.manager')
+    if (order === 'resolve-then-register') authorization.register(load)
+  } finally {
+    await fixture.close()
+  }
+}
+console.log('loads=' + loads)
+`
 
 /** Boots an app with `config/password_confirmations.ts` set to `defineConfig(config)`. */
 async function bootWith(config: PasswordConfirmationsConfig = {}) {
@@ -93,6 +125,25 @@ test.group('PasswordConfirmationAuthorization', () => {
     const authorize = async () => false
     authorization.register(() => authorize)
     assert.strictEqual(await authorization.resolve(), authorize)
+  })
+
+  test('a skipped registry accepts a loader without loading it and still checks its type', async ({
+    assert,
+  }) => {
+    const authorization = new PasswordConfirmationAuthorization()
+    authorization.skip()
+    assert.throws(
+      () => authorization.register(true as never),
+      InvalidArgumentsException,
+      /authorize loader must be a function/
+    )
+    let loads = 0
+    authorization.register(() => {
+      loads++
+      return async () => false
+    })
+    assert.isUndefined(await authorization.resolve())
+    assert.equal(loads, 0)
   })
 
   test('authorize in both the config and the loader throws naming it', async ({ assert }) => {
@@ -251,4 +302,24 @@ test.group('PasswordConfirmationAuthorization', () => {
       await fixture.close()
     }
   }).timeout(30_000)
+
+  test('password-only mode reports a registered loader it ignores, before or after resolution', async ({
+    assert,
+  }) => {
+    const child = spawn(
+      process.execPath,
+      ['--import=@poppinss/ts-exec', '--input-type=module', '-e', passwordOnlyRegistrationScript],
+      {
+        cwd: fileURLToPath(new URL('../', import.meta.url)),
+        env: { ...process.env, NODE_DEBUG: 'confirm-action-with-password:authorization' },
+      }
+    )
+    const { code, text } = await collectExit(child, await captureChildOutput(child))
+    assert.equal(code, 0, text)
+    assert.include(text, 'loads=0')
+    const reports = text.match(
+      /^CONFIRM-ACTION-WITH-PASSWORD:AUTHORIZATION \d+: authorization: 'password-only' never loads the registered authorize loader$/gm
+    )
+    assert.lengthOf(reports ?? [], 2, text)
+  }).timeout(60_000)
 })
