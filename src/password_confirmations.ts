@@ -371,7 +371,9 @@ export class PasswordConfirmations {
    * A successful commit resets the throttle. A limiter storage error during reset propagates
    * even though the confirmation row has already been issued.
    *
-   * @throws {AggregateError} The password verifier threw and refunding the reserved attempt also failed.
+   * @throws {AggregateError} The password verifier threw and refunding the reserved attempt also
+   * failed, or passed on from Account Kit when the work of either Kit transaction and its cleanup
+   * both failed.
    * @example
    * ```ts
    * const { confirmationId, expiresAt } = await passwordConfirmations.confirmPassword(input, {
@@ -542,6 +544,8 @@ export class PasswordConfirmations {
    * Prefer this over calling `consume` directly. Use the frozen canonical request passed
    * to the callback as the source for the protected write.
    *
+   * @throws {AggregateError} Passed on from Account Kit when the spend or the callback fails and the
+   * transaction cleanup fails too.
    * @example
    * ```ts
    * await passwordConfirmations.withConfirmation(
