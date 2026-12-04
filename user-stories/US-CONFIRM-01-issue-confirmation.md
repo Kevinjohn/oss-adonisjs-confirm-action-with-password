@@ -17,7 +17,7 @@ As a signed-in account holder, I want to confirm my password for a named sensiti
 - A successful issuance and throttle reset returns `confirmationId` and `expiresAt`. The ID is opaque, generated from 128 random bits encoded as 36 hexadecimal-and-hyphen characters. The layout carries no UUID version or variant guarantee. A malformed or wrong password, stale verification, missing sign-in registry, refusal or exhausted throttle returns an error and issues nothing.
 - Default failed-attempt budget is 5 per account per minute, then a 20-minute block; `throttle: false` requires host throttling reserved before hash verification.
 
-- The service snapshots the current account input before either [Kit transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary). For a tracked session, supply its account ID, current revision (which can be `null`) and session handle. A passwordless account, missing hash or non-string password follows the wrong-password path. The verifier runs outside the transaction. A successful check starts the window, then the service reacquires the same account, checks permission again and persists the deadline. After the transaction succeeds, it resets the limiter. A reset failure propagates after the row is committed, leaving its ID unavailable; request a fresh confirmation and let the orphan expire. The returned `expiresAt` is epoch milliseconds.
+- The service snapshots the current account input before either [Kit transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary). For a tracked session, supply its account ID, current revision (which can be `null`) and session handle. A passwordless account, or a missing hash or non-string password from a custom `readPasswordHash`, follows the wrong-password path. With the default reader, a `usersTable` row that is missing, has another email or has no string password throws a configuration `RuntimeException` before any attempt is charged. The verifier runs outside the transaction. A successful check starts the window, then the service reacquires the same account, checks permission again and persists the deadline. After the transaction succeeds, it resets the limiter. A reset failure propagates after the row is committed, leaving its ID unavailable; request a fresh confirmation and let the orphan expire. The returned `expiresAt` is epoch milliseconds.
 - Only the JSON projection contributes to the intent hash. Object keys sort by UTF-16 code units and array order matters. Unsupported values, sparse arrays, unsafe integers and nesting beyond depth 32 are refused. Negative zero hashes as zero. Use strings for identifiers outside the safe integer range. [Binding rules and edge cases](../tests/intent_hash.spec.ts)
 
 ## User flow
@@ -44,7 +44,7 @@ flowchart TD
     B -->|Invalid| X["Binding or account/permission failure; no proof"]
     B -->|Valid| C{"withCurrent accepts account and sign-in; configured authorize allows frozen request?"}
     C -->|No| X
-    C -->|Yes| S["Read password hash if account has password"]
+    C -->|Yes| S["Read password hash if account has password; default reader throws RuntimeException when usersTable does not hold the account"]
     S --> S1{"Snapshot transaction outcome?"}
     S1 -->|Pre-commit failure| X
     S1 -->|Committed with follow-up error| X1["Propagate Kit error before verification"]

@@ -127,8 +127,8 @@ validate options and fill in defaults.
 | Option                | Default or purpose                                                                                                                                                                                                     |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `window`              | `'5m'` from password verification to the spend deadline. A duration string, or a whole number of milliseconds.                                                                                                         |
-| `table`, `usersTable` | `password_confirmations` and `users`. Keep them aligned with the migration.                                                                                                                                            |
-| `readPasswordHash`    | Reads `usersTable.password` through the Account Kit transaction.                                                                                                                                                       |
+| `table`, `usersTable` | `password_confirmations` and `users`. Keep them aligned with the migration and with Account Kit's users table.                                                                                                         |
+| `readPasswordHash`    | Reads `usersTable.password` through the Account Kit transaction, for the row whose `id` and `email` match the account. Without such a row and hash it throws `RuntimeException`.                                       |
 | `verifyPassword`      | Uses the app's hash service. Supply the comparison used by your adapter if it differs.                                                                                                                                 |
 | `authorization`       | Defaults to `'required'`. Choose `'password-only'` when the host handles access checks separately.                                                                                                                     |
 | `authorize`           | In required mode, supply the operation policy here or register it from a host provider.                                                                                                                                |
@@ -148,7 +148,9 @@ If Account Kit's SQL or Lucid users adapter uses a custom hash comparison, pass 
 the hash elsewhere must also supply `readPasswordHash(userId, trx)`. Account Kit's adapter
 `verifyPassword(id, password, trx)` runs under lock, while the confirmation service reads the
 hash under lock and verifies it outside the transaction. Share the pure hash comparison between
-the two. The adapter must report `hasPassword: true` for the hash to be read.
+the two. The adapter must report `hasPassword: true` for the hash to be read. The default reader
+also needs an `email` column; supply `readPasswordHash` when the table has none. A custom reader
+is trusted: returning `null` counts as a wrong password.
 
 ```ts
 // config/password_confirmations.ts

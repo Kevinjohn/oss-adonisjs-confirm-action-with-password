@@ -13,7 +13,7 @@ import type { Database } from '@adonisjs/lucid/database'
 import type { DatabaseQueryBuilderContract } from '@adonisjs/lucid/types/querybuilder'
 import { errors as limiterErrors } from '@adonisjs/limiter'
 import type { Limiter } from '@adonisjs/limiter'
-import type { CurrentAccountInput, Trx, UserId } from '@kevinjohn/adonisjs-account-kit/types'
+import type { CurrentAccountInput, UserId } from '@kevinjohn/adonisjs-account-kit/types'
 import { buildConfirmationBinding } from './intent_hash.ts'
 import {
   E_PASSWORD_CONFIRMATION_DENIED,
@@ -368,14 +368,23 @@ export class PasswordConfirmations {
     return context.signInId
   }
 
-  async #readPasswordHash(userId: UserId, trx: Trx) {
-    if (this.#config.readPasswordHash) return this.#config.readPasswordHash(userId, trx)
+  async #readPasswordHash({ account, trx }: KitContext) {
+    if (this.#config.readPasswordHash) return this.#config.readPasswordHash(account.id, trx)
+    const { usersTable } = this.#config
     const row = await trx
-      .from(this.#config.usersTable)
-      .select('password')
-      .where('id', userId)
+      .from(usersTable)
+      .select('email', 'password')
+      .where('id', account.id)
       .first()
-    return typeof row?.password === 'string' ? row.password : null
+    // The Kit reports a password, so a missing row, another address or no stored hash means the
+    // config names a table the Kit does not read. Counting that as a wrong password would block the
+    // owner, or check another account's hash.
+    if (row?.email !== account.email || typeof row?.password !== 'string') {
+      throw new RuntimeException(
+        `Invalid config/password_confirmations.ts: usersTable '${usersTable}' does not hold this Account Kit account; set usersTable to Account Kit's users table or supply readPasswordHash`
+      )
+    }
+    return row.password
   }
 
   /**
@@ -390,6 +399,8 @@ export class PasswordConfirmations {
    * @throws {AggregateError} The password verifier threw and refunding the reserved attempt also
    * failed, or passed on from Account Kit when the work of either Kit transaction and its cleanup
    * both failed.
+   * @throws {RuntimeException} With the default hash reader, `usersTable` has no row with the
+   * account's ID and email and a stored hash. Nothing is charged to the throttle.
    * @example
    * ```ts
    * const { confirmationId, expiresAt } = await passwordConfirmations.confirmPassword(input, {
@@ -419,10 +430,9 @@ export class PasswordConfirmations {
           userId: context.account.id,
           signInId,
           // An account the Kit reports as passwordless cannot confirm with one, whatever is stored:
-          // Account Kit's sign-in refuses it too. A null hash is a wrong password and counts as one.
-          hash: context.account.hasPassword
-            ? await this.#readPasswordHash(context.account.id, context.trx)
-            : null,
+          // Account Kit's sign-in refuses it too. A null hash from a custom `readPasswordHash` is
+          // a wrong password and counts as one.
+          hash: context.account.hasPassword ? await this.#readPasswordHash(context) : null,
         }
       }
     )

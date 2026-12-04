@@ -7,7 +7,6 @@
  * file that was distributed with this source code.
  */
 
-import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { ExceptionHandler } from '@adonisjs/core/http'
@@ -18,7 +17,12 @@ import { E_PASSWORD_CONFIRMATION_THROTTLED } from '../src/errors.ts'
 import { defineConfig } from '../src/define_config.ts'
 import type { ConfirmationThrottle, PasswordConfirmationsConfig } from '../src/types.ts'
 import type { Fixture } from './helpers.ts'
-import { bootFixture, configureDirectService, readCallResult } from './helpers.ts'
+import {
+  bootFixture,
+  buildThrottleKeys,
+  configureDirectService,
+  readCallResult,
+} from './helpers.ts'
 
 const PW = 'pw-one-Original-7'
 const request = { operation: 'transfer-ownership', scope: 'company-1', intent: { toUserId: 'u2' } }
@@ -41,12 +45,6 @@ function makeLimiterEntry(count = 1) {
       if (++seen === count) reached.resolve()
     },
   }
-}
-
-/** The three limiter keys the package derives for an account. */
-function buildThrottleKeys(userId: string | number) {
-  const attempts = `password_confirmations:${createHash('sha256').update(String(userId)).digest('hex')}`
-  return { attempts, failed: `${attempts}:failed`, blocked: `${attempts}:blocked` }
 }
 
 /**

@@ -7,7 +7,7 @@
  * file that was distributed with this source code.
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -152,6 +152,12 @@ export function configureDirectService(
   })
   if (config.authorization === 'password-only' || config.authorize !== undefined) return config
   throw new Error('Tests constructing the service directly must supply a required policy')
+}
+
+/** The three limiter keys the package derives for an account. */
+export function buildThrottleKeys(userId: string | number) {
+  const attempts = `password_confirmations:${createHash('sha256').update(String(userId)).digest('hex')}`
+  return { attempts, failed: `${attempts}:failed`, blocked: `${attempts}:blocked` }
 }
 
 /** 'resolved', the rejection's error code, or its string representation. */
