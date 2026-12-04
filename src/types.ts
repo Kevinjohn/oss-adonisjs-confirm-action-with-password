@@ -145,6 +145,15 @@ export type LoadConfirmationAuthorization = () =>
 
 /** Active test fake handle that restores the real confirmation service when disposed or restored. */
 export interface PasswordConfirmationsFake extends Disposable {
+  /**
+   * Restores the real confirmation service. Calling it again does nothing, and disposing the
+   * handle calls it too.
+   *
+   * @example
+   * ```ts
+   * fake.restore()
+   * ```
+   */
   restore(): void
 }
 
