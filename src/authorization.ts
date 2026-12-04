@@ -56,8 +56,8 @@ export class PasswordConfirmationAuthorization {
    * after resolution; `NODE_DEBUG=confirm-action-with-password:authorization` reports it.
    *
    * @throws {InvalidArgumentsException} The loader is not a function.
-   * @throws {RuntimeException} A loader was already registered, or resolution has started in
-   * required mode.
+   * @throws {RuntimeException} A loader was already registered before the service resolved, or
+   * resolution has started in required mode.
    * @example
    * ```ts
    * authorization.register(() => async ({ account, trx }, { scope }) =>
