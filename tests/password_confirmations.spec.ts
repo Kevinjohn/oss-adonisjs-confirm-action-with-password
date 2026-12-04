@@ -8,9 +8,10 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { RuntimeException } from '@adonisjs/core/exceptions'
 import { test } from '@japa/runner'
 import type { Fixture } from './helpers.ts'
-import { bootFixture, readCallResult, makeSessionGuard } from './helpers.ts'
+import { bootFixture, buildThrottleKeys, readCallResult, makeSessionGuard } from './helpers.ts'
 import type { ConfirmationRequest } from '../src/types.ts'
 import { PasswordConfirmations } from '../src/password_confirmations.ts'
 import { defineConfig } from '../src/define_config.ts'
@@ -938,6 +939,67 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.16.0', (group) => {
     )
     // Fails closed before the hash, whatever the hash service would say.
     assert.equal(hashed, 0)
+    // A custom reader is trusted: its null counts as a wrong password.
+    const limiterManager = await fixture.app.container.make('limiter.manager')
+    const limiter = limiterManager.use({ requests: 5, duration: '1 minute' })
+    const failures = await limiter.get(buildThrottleKeys(input.userId).failed)
+    assert.equal(failures?.consumed, 1)
+  })
+
+  test('the default hash reader refuses a usersTable that does not hold the Kit account', async ({
+    assert,
+  }) => {
+    const { input } = await signInTestUser()
+    const hash = await fixture.app.container.make('hash')
+    const limiterManager = await fixture.app.container.make('limiter.manager')
+    const limiter = limiterManager.use({ requests: 5, duration: '1 minute' })
+    const keys = buildThrottleKeys(input.userId)
+    const confirmations = fixture.makePasswordConfirmations({ usersTable: 'legacy_users' })
+    const readRefusal = async (password: string) => {
+      const error = await confirmations.confirmPassword(input, { ...request, password }).then(
+        () => undefined,
+        (rejection: unknown) => rejection
+      )
+      assert.instanceOf(error, RuntimeException)
+      assert.include(
+        (error as RuntimeException).message,
+        "usersTable 'legacy_users' does not hold this Account Kit account"
+      )
+    }
+    // A legacy table sharing the account's ID but holding another account.
+    await fixture.db.rawQuery(
+      'CREATE TABLE legacy_users (id integer PRIMARY KEY, email varchar(255), password varchar(255))'
+    )
+    try {
+      await fixture.db.table('legacy_users').insert({
+        id: input.userId,
+        email: 'legacy@x.test',
+        password: await hash.make('legacy-pass'),
+      })
+      // The legacy row's password must not confirm this account, and the owner's real password
+      // must not be charged as a wrong guess.
+      await readRefusal('legacy-pass')
+      await readRefusal(PW)
+
+      // The account's own address but no stored hash.
+      const { email } = await fixture.db.from('users').where('id', input.userId).firstOrFail()
+      await fixture.db
+        .from('legacy_users')
+        .where('id', input.userId)
+        .update({ email, password: null })
+      await readRefusal(PW)
+
+      // No row for the account at all.
+      await fixture.db.from('legacy_users').where('id', input.userId).delete()
+      await readRefusal(PW)
+
+      const issued = await fixture.db.from('password_confirmations').where('user_id', input.userId)
+      assert.lengthOf(issued, 0)
+      assert.isNull(await limiter.get(keys.attempts))
+      assert.isNull(await limiter.get(keys.failed))
+    } finally {
+      await fixture.db.rawQuery('DROP TABLE legacy_users')
+    }
   })
 
   test('an account the Kit reports as passwordless fails closed despite a stored hash', async ({
