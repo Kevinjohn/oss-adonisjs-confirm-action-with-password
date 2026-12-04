@@ -24,6 +24,8 @@ import type {
   ConfirmationRequest,
   IssuedConfirmation,
   PasswordConfirmationsDependencies,
+  PasswordConfirmationsFake,
+  PasswordConfirmationsOverrides,
 } from '@kevinjohn/adonisjs-confirm-action-with-password/types'
 
 type IsAny<T> = 0 extends 1 & T ? true : false
@@ -236,6 +238,8 @@ try {
   type PasswordOnlyIsExclusive = AssertFalse<
     PasswordOnlyWithPolicy extends ResolvedConfig ? true : false
   >
+  type FakeIsTyped = AssertFalse<IsAny<PasswordConfirmationsFake>>
+  type OverridesIsTyped = AssertFalse<IsAny<PasswordConfirmationsOverrides>>
   assert.ok(service instanceof PasswordConfirmations)
   assert.equal(service, publicService)
   assert.equal(service.windowMs, generatedConfig.windowMs)

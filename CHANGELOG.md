@@ -5,6 +5,12 @@
 - Report, through `NODE_DEBUG`, a policy loader that password-only mode ignores.
 - Prune with three index-driven deletes, each committed on its own, instead of one statement that
   scanned the table.
+- With the default hash reader, throw a configuration `RuntimeException` when `usersTable` has no
+  row with the Account Kit account's ID and email and a stored hash, instead of counting a wrong
+  password. The default reader now also reads `usersTable.email`: a custom `UsersAdapter` whose
+  table has no `email` column, or stores a different address, must supply `readPasswordHash`.
+- Export `PasswordConfirmationsFake` and `PasswordConfirmationsOverrides` from the package root and
+  `./types` as well as `./testing`.
 
 ## 0.11.1 - 2026-12-02
 

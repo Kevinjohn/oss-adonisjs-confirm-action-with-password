@@ -11,6 +11,7 @@ import type { AccountKit } from '@kevinjohn/adonisjs-account-kit'
 import type { CurrentAccountContext, Trx, UserId } from '@kevinjohn/adonisjs-account-kit/types'
 import type { Database } from '@adonisjs/lucid/database'
 import type { LimiterManager } from '@adonisjs/limiter'
+import type { PasswordConfirmations } from './password_confirmations.ts'
 
 /** Dependencies for constructing the service without the AdonisJS provider. */
 export interface PasswordConfirmationsDependencies {
@@ -73,13 +74,19 @@ export interface PasswordConfirmationsConfig {
   window?: string | number
   /** The confirmations table. Default `password_confirmations`. */
   table?: string
-  /** The users table Account Kit manages. Default `users`. */
+  /**
+   * The users table Account Kit manages. Default `users`. The default hash reader looks up the
+   * row by the account's ID and checks its `email` matches the account's. A missing row, another
+   * address or no string `password` throws `RuntimeException`, as a wrong config, before any
+   * attempt is charged.
+   */
   usersTable?: string
   /**
    * Reads the stored password hash through the Kit transaction. Default: the `password` column of
    * `usersTable`, where Account Kit's SQL and Lucid adapters keep it; set this with a custom
-   * `UsersAdapter` that stores it elsewhere. Use `trx` only, no side effects: it may run again on a
-   * retry.
+   * `UsersAdapter` that stores it elsewhere or has no `email` column. Use `trx` only, no side
+   * effects: it may run again on a retry. A custom reader is trusted: `null` is a wrong password
+   * and counts toward the throttle.
    */
   readPasswordHash?: (userId: UserId, trx: Trx) => Promise<string | null>
   /**
@@ -141,3 +148,20 @@ export type ConfiguredPasswordConfirmationsConfig =
 /** Loads an authorization callback at service resolution. Returning undefined fails resolution. */
 export type LoadConfirmationAuthorization = () =>
   AuthorizeConfirmation | undefined | Promise<AuthorizeConfirmation | undefined>
+
+/** Active test fake handle that restores the real confirmation service when disposed or restored. */
+export interface PasswordConfirmationsFake extends Disposable {
+  /**
+   * Restores the real confirmation service. Calling it again does nothing, and disposing the
+   * handle calls it too.
+   *
+   * @example
+   * ```ts
+   * fake.restore()
+   * ```
+   */
+  restore(): void
+}
+
+/** Method or property overrides applied to the application's confirmation service during a test. */
+export type PasswordConfirmationsOverrides = Partial<PasswordConfirmations>
