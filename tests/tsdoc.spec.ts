@@ -93,7 +93,14 @@ test.group('shipped TSDoc', () => {
     const prose = readProse(
       await readTsDoc('src/types.ts', 'ConfirmationThrottle', 'blockDuration')
     )
-    assert.include(prose, 'the account stays refused until the counting `duration` ends')
+    assert.include(
+      prose,
+      'If clearing the attempt counter fails and the block ends inside the counting `duration`, a correct password is refused until that window ends.'
+    )
+    assert.include(
+      prose,
+      'If clearing the failure counter fails, the next wrong password within the window arms the block again.'
+    )
     assert.include(prose, 'a longer block is lost')
   })
 })

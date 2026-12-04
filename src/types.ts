@@ -114,7 +114,7 @@ export interface PasswordConfirmationsConfig {
    * before it is blocked. Default 5 per minute, then blocked for 20 minutes (Account Kit's sign-in
    * identity budget). `false` turns throttling off; the host must then throttle the route.
    * Arming a block takes separate limiter writes: a store failure between them surfaces as the
-   * store error and can leave the account refused until `duration` ends (see `blockDuration`).
+   * store error and leaves partial state until `duration` ends (see `blockDuration`).
    */
   throttle?: false | Partial<ConfirmationThrottle>
 }
@@ -126,10 +126,12 @@ export interface ConfirmationThrottle {
   duration: string | number
   /**
    * A duration string such as `'20 minutes'`, or a whole number of seconds. At least one second.
-   * Arming the block writes the block, then clears the counters, one key at a time. If the limiter
-   * store fails while clearing them, the block still lifts after `blockDuration`, but the account
-   * stays refused until the counting `duration` ends. If the block write itself fails, the
-   * counters refuse until `duration` ends and a longer block is lost.
+   * Arming the block writes the block, then clears the attempt counter, then the failure counter,
+   * one key at a time. A limiter store failure there surfaces as the store error. If clearing the
+   * attempt counter fails and the block ends inside the counting `duration`, a correct password
+   * is refused until that window ends. If clearing the failure counter fails, the next wrong
+   * password within the window arms the block again. If the block write itself fails, the
+   * counters refuse until the window ends and a longer block is lost.
    */
   blockDuration: string | number
 }

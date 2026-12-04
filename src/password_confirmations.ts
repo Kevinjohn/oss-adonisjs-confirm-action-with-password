@@ -319,9 +319,10 @@ export class PasswordConfirmations {
 
       await limiter.set(keys.blockKey, 1, config.blockDuration)
       // A block shorter than the counting window must end on its own deadline. The limiter writes
-      // one key at a time: if a deletion below fails, the saturated counter refuses until the
-      // counting window ends, after the block lifts. If the block write above fails, the counters
-      // refuse until the window ends and the longer block is lost.
+      // one key at a time. If the attempt deletion fails, its saturated counter refuses a correct
+      // password until the counting window ends, after a shorter block lifts. If the failure
+      // deletion fails, the next wrong password in the window arms the block again. If the block
+      // write above fails, the counters refuse until the window ends and the longer block is lost.
       await this.#clearAttemptCounter(limiter, keys)
       await limiter.delete(keys.failureKey)
     })
