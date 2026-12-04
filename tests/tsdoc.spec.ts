@@ -30,4 +30,17 @@ test.group('shipped TSDoc', () => {
       JSON.stringify(throws)
     )
   })
+
+  test('fakePasswordConfirmations has an example that starts with its import from ./testing', async ({
+    assert,
+  }) => {
+    const doc = await readTsDoc('src/testing/main.ts', 'fakePasswordConfirmations')
+    const examples = readTags(doc, 'example')
+    const importLine =
+      "import { fakePasswordConfirmations } from '@kevinjohn/adonisjs-confirm-action-with-password/testing'"
+    assert.isTrue(
+      examples.some((example) => example.trim().startsWith('```ts\n' + importLine + '\n')),
+      JSON.stringify(examples)
+    )
+  })
 })
