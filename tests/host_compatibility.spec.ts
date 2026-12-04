@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { createHash } from 'node:crypto'
 import { test } from '@japa/runner'
 import type { Fixture } from './helpers.ts'
-import { bootFixture, readCallResult } from './helpers.ts'
+import { bootFixture, buildThrottleKeys, readCallResult } from './helpers.ts'
 
 const PW = 'pw-one-Original-7'
 const request = { operation: 'transfer-ownership', scope: 'company-1', intent: { toUserId: 'u2' } }
@@ -13,12 +12,6 @@ async function signInTestUser() {
   const email = `host-${++users}@x.test`
   const id = await fixture.createUser(email, PW)
   return { id, email, input: await fixture.login(email, PW) }
-}
-
-/** The three limiter keys the package derives for an account. */
-function buildThrottleKeys(userId: string | number) {
-  const attempts = `password_confirmations:${createHash('sha256').update(String(userId)).digest('hex')}`
-  return { attempts, failed: `${attempts}:failed`, blocked: `${attempts}:blocked` }
 }
 
 test.group('host database compatibility', (group) => {
