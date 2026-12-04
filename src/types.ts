@@ -11,6 +11,7 @@ import type { AccountKit } from '@kevinjohn/adonisjs-account-kit'
 import type { CurrentAccountContext, Trx, UserId } from '@kevinjohn/adonisjs-account-kit/types'
 import type { Database } from '@adonisjs/lucid/database'
 import type { LimiterManager } from '@adonisjs/limiter'
+import type { PasswordConfirmations } from './password_confirmations.ts'
 
 /** Dependencies for constructing the service without the AdonisJS provider. */
 export interface PasswordConfirmationsDependencies {
@@ -147,3 +148,20 @@ export type ConfiguredPasswordConfirmationsConfig =
 /** Loads an authorization callback at service resolution. Returning undefined fails resolution. */
 export type LoadConfirmationAuthorization = () =>
   AuthorizeConfirmation | undefined | Promise<AuthorizeConfirmation | undefined>
+
+/** Active test fake handle that restores the real confirmation service when disposed or restored. */
+export interface PasswordConfirmationsFake extends Disposable {
+  /**
+   * Restores the real confirmation service. Calling it again does nothing, and disposing the
+   * handle calls it too.
+   *
+   * @example
+   * ```ts
+   * fake.restore()
+   * ```
+   */
+  restore(): void
+}
+
+/** Method or property overrides applied to the application's confirmation service during a test. */
+export type PasswordConfirmationsOverrides = Partial<PasswordConfirmations>

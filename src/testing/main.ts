@@ -9,11 +9,8 @@
 
 import { RuntimeException } from '@adonisjs/core/exceptions'
 import type { ApplicationService } from '@adonisjs/core/types'
-import {
-  PasswordConfirmationsFakes,
-  type PasswordConfirmationsOverrides,
-} from '../password_confirmations_fakes.ts'
-import type { PasswordConfirmationsFake } from '../password_confirmations_fake_scope.ts'
+import { PasswordConfirmationsFakes } from '../password_confirmations_fakes.ts'
+import type { PasswordConfirmationsFake, PasswordConfirmationsOverrides } from '../types.ts'
 
 export type { PasswordConfirmationsFake, PasswordConfirmationsOverrides }
 
