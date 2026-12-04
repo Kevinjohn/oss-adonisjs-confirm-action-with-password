@@ -571,7 +571,8 @@ export class PasswordConfirmations {
 
   /**
    * Deletes spent confirmations and rows past their stored deadline or current window.
-   * Schedule it; returns the number of rows removed.
+   * Schedule it; returns the number of rows removed. It runs three unpaginated deletes in one
+   * transaction, each driven by the `consumed_at` or `expires_at` index.
    *
    * @example
    * ```ts
@@ -579,12 +580,22 @@ export class PasswordConfirmations {
    * ```
    */
   async prune() {
-    const rows = this.#db.from(this.#config.table)
-    return extractAffectedRowCount(
-      await this.#constrainConfirmationRows(rows, {
-        state: 'prunable',
-        now: this.#readNow(),
-      }).delete()
-    )
+    const { table } = this.#config
+    const now = this.#readNow()
+    const cutoff = now - this.#config.windowMs
+    // One delete per arm of the prunable condition, each driven by an index. A single negated
+    // predicate scans the whole table.
+    return this.#db.transaction(async (trx) => {
+      const deleted = [
+        await trx.from(table).whereNotNull('consumed_at').delete(),
+        await trx.from(table).where('expires_at', '<=', now).delete(),
+        await trx
+          .from(table)
+          .where('expires_at', '>', now)
+          .where('verified_at', '<=', cutoff)
+          .delete(),
+      ]
+      return deleted.reduce((sum, result) => sum + extractAffectedRowCount(result), 0)
+    })
   }
 }

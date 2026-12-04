@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Prune with three index-driven deletes in one transaction instead of one statement that scanned
+  the table.
+
 ## 0.11.1 - 2026-12-02
 
 - Require Account Kit `0.16.0` exactly. Upgrade the packages together.
