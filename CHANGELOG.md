@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Export `PasswordConfirmationsFake` and `PasswordConfirmationsOverrides` from the package root and
+  `./types` as well as `./testing`.
+
 ## 0.11.1 - 2026-12-02
 
 - Require Account Kit `0.16.0` exactly. Upgrade the packages together.
