@@ -295,6 +295,46 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.16.0', (group) => {
     assert.equal(await short.prune(), 1)
   })
 
+  test('prune deletes through the prune indexes instead of scanning the table', async ({
+    assert,
+  }) => {
+    await fixture.db.from('password_confirmations').delete()
+    const { email, input } = await signInTestUser()
+    const confirmations = fixture.makePasswordConfirmations({ throttle: false })
+    for (let issued = 0; issued < 3; issued++) {
+      await confirmations.confirmPassword(await fixture.login(email, PW), {
+        ...request,
+        password: PW,
+      })
+    }
+    await confirmations.confirmPassword(input, { ...request, password: PW })
+    const client = fixture.db.connection().getWriteClient()
+    const deletes: { sql: string; bindings: readonly unknown[] }[] = []
+    const transactions: string[] = []
+    const capture = (query: { sql: string; bindings?: readonly unknown[] }) => {
+      if (/^delete\b/i.test(query.sql)) {
+        deletes.push({ sql: query.sql, bindings: query.bindings ?? [] })
+      } else if (/^(begin|start transaction|savepoint)\b/i.test(query.sql)) {
+        transactions.push(query.sql)
+      }
+    }
+    client.on('query', capture)
+    try {
+      fixture.clock.now += 5 * 60_000
+      assert.equal(await confirmations.prune(), 4)
+    } finally {
+      client.off('query', capture)
+    }
+    assert.lengthOf(deletes, 3)
+    // Each delete commits on its own, so prune never holds one delete's locks during the next.
+    assert.deepEqual(transactions, [])
+    for (const { sql, bindings } of deletes) {
+      const plan = await fixture.db.rawQuery(`EXPLAIN QUERY PLAN ${sql}`, [...bindings])
+      const steps = (plan as { detail: string }[]).map((step) => step.detail)
+      assert.notInclude(steps.join('\n'), 'SCAN password_confirmations', sql)
+    }
+  })
+
   test('issuance removes shortened-window rows only on the current sign-in', async ({ assert }) => {
     const email = 'diana.prince@example.test'
     await fixture.createUser(email, PW)

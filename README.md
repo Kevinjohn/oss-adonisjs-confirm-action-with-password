@@ -212,7 +212,9 @@ of `services/main` does not: it resolves once after boot, and if that fails, eve
 process fails with the same error until a restart.
 Add the host provider to `adonisrc.ts` before any provider whose `boot()` resolves the service.
 Setting `authorize` in both places throws a `RuntimeException` on service resolution. Password-only
-mode rejects an inline policy and skips registered loaders.
+mode rejects an inline policy and never loads a registered loader. It accepts the registration
+before or after the service resolves, and `NODE_DEBUG=confirm-action-with-password:authorization`
+reports the ignored loader.
 
 ```ts
 // providers/package_callbacks_provider.ts
