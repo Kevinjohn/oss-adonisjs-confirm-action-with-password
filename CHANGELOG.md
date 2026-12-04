@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Report, through `NODE_DEBUG`, a policy loader that password-only mode ignores.
+- Prune with three index-driven deletes, each committed on its own, instead of one statement that
+  scanned the table.
 - With the default hash reader, throw a configuration `RuntimeException` when `usersTable` has no
   row with the Account Kit account's ID and email and a stored hash, instead of counting a wrong
   password. The default reader now also reads `usersTable.email`: a custom `UsersAdapter` whose

@@ -46,10 +46,11 @@ export default class PasswordConfirmationsProvider {
         )
       }
       let resolved: ResolvedPasswordConfirmationsConfig
+      const authorization = await resolver.make(PasswordConfirmationAuthorization)
       if (config.authorization === 'password-only') {
+        authorization.skip()
         resolved = { ...config }
       } else {
-        const authorization = await resolver.make(PasswordConfirmationAuthorization)
         const registered = await authorization.resolve()
         if (registered !== undefined && config.authorize !== undefined) {
           throw new RuntimeException(
