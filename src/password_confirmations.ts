@@ -571,8 +571,8 @@ export class PasswordConfirmations {
 
   /**
    * Deletes spent confirmations and rows past their stored deadline or current window.
-   * Schedule it; returns the number of rows removed. It runs three unpaginated deletes in one
-   * transaction, each driven by the `consumed_at` or `expires_at` index.
+   * Schedule it; returns the number of rows removed. It runs three unpaginated deletes one after
+   * another, each driven by the `consumed_at` or `expires_at` index and each committed on its own.
    *
    * @example
    * ```ts
@@ -584,18 +584,18 @@ export class PasswordConfirmations {
     const now = this.#readNow()
     const cutoff = now - this.#config.windowMs
     // One delete per arm of the prunable condition, each driven by an index. A single negated
-    // predicate scans the whole table.
-    return this.#db.transaction(async (trx) => {
-      const deleted = [
-        await trx.from(table).whereNotNull('consumed_at').delete(),
-        await trx.from(table).where('expires_at', '<=', now).delete(),
-        await trx
-          .from(table)
-          .where('expires_at', '>', now)
-          .where('verified_at', '<=', cutoff)
-          .delete(),
-      ]
-      return deleted.reduce((sum, result) => sum + extractAffectedRowCount(result), 0)
-    })
+    // predicate scans the whole table. No shared transaction: holding the first delete's row locks
+    // while the next runs could deadlock with issuance's per-sign-in cleanup, and a partial prune
+    // leaves only rows the next run removes.
+    const deleted = [
+      await this.#db.from(table).whereNotNull('consumed_at').delete(),
+      await this.#db.from(table).where('expires_at', '<=', now).delete(),
+      await this.#db
+        .from(table)
+        .where('expires_at', '>', now)
+        .where('verified_at', '<=', cutoff)
+        .delete(),
+    ]
+    return deleted.reduce((sum, result) => sum + extractAffectedRowCount(result), 0)
   }
 }

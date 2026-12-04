@@ -3,8 +3,8 @@
 ## Unreleased
 
 - Report, through `NODE_DEBUG`, a policy loader that password-only mode ignores.
-- Prune with three index-driven deletes in one transaction instead of one statement that scanned
-  the table.
+- Prune with three index-driven deletes, each committed on its own, instead of one statement that
+  scanned the table.
 
 ## 0.11.1 - 2026-12-02
 

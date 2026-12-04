@@ -12,7 +12,7 @@ As an application operator, I want to remove spent and expired confirmations so 
 ## Acceptance criteria
 
 - `prune()` deletes consumed rows and rows at or past either their stored `expires_at` deadline or `verified_at` plus the current configured window. Shortening the window applies immediately; lengthening it cannot extend the stored deadline.
-- The method returns the number of deleted rows from three unpaginated deletes against the configured table in one transaction, each on an indexed column. The host chooses and schedules a cadence appropriate to its storage and operations.
+- The method returns the number of deleted rows from three unpaginated deletes against the configured table, each on an indexed column and each committed on its own. The host chooses and schedules a cadence appropriate to its storage and operations.
 
 - Equality with either deadline qualifies for deletion. Running the operation again returns zero if there are no further qualifying rows. Issuance also cleans spent or expired rows for that sign-in only.
 
@@ -33,10 +33,10 @@ Scope: package deletion method; scheduler and cadence are host-owned.
 ```mermaid
 flowchart TD
     A["Host scheduler calls PasswordConfirmations.prune"] --> B["Read the current time"]
-    B --> C["In one transaction, delete consumed rows, rows at/past stored expiry, then rows at/past the current-window cutoff"]
-    C --> E{"Transaction commits?"}
+    B --> C["Delete consumed rows, then rows at/past stored expiry, then rows at/past the current-window cutoff"]
+    C --> E{"Every delete succeeds?"}
     E -->|Yes| D["Return the summed affected row count"]
-    E -->|No| F["Roll back and reject with database error"]
+    E -->|No| F["Reject with database error; earlier deletes stay committed"]
 ```
 
 **Code references:** [prune method](../src/password_confirmations.ts), [window configuration](../src/types.ts)
