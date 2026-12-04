@@ -74,13 +74,19 @@ export interface PasswordConfirmationsConfig {
   window?: string | number
   /** The confirmations table. Default `password_confirmations`. */
   table?: string
-  /** The users table Account Kit manages. Default `users`. */
+  /**
+   * The users table Account Kit manages. Default `users`. The default hash reader looks up the
+   * row by the account's ID and checks its `email` matches the account's. A missing row, another
+   * address or no string `password` throws `RuntimeException`, as a wrong config, before any
+   * attempt is charged.
+   */
   usersTable?: string
   /**
    * Reads the stored password hash through the Kit transaction. Default: the `password` column of
    * `usersTable`, where Account Kit's SQL and Lucid adapters keep it; set this with a custom
-   * `UsersAdapter` that stores it elsewhere. Use `trx` only, no side effects: it may run again on a
-   * retry.
+   * `UsersAdapter` that stores it elsewhere or has no `email` column. Use `trx` only, no side
+   * effects: it may run again on a retry. A custom reader is trusted: `null` is a wrong password
+   * and counts toward the throttle.
    */
   readPasswordHash?: (userId: UserId, trx: Trx) => Promise<string | null>
   /**
