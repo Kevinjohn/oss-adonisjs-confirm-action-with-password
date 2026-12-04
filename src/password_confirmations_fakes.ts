@@ -9,13 +9,8 @@
 
 import { RuntimeException } from '@adonisjs/core/exceptions'
 import type { PasswordConfirmations } from './password_confirmations.ts'
-import {
-  PasswordConfirmationsFakeScope,
-  type PasswordConfirmationsFake,
-} from './password_confirmations_fake_scope.ts'
-
-/** Method or property overrides applied to the application's confirmation service during a test. */
-export type PasswordConfirmationsOverrides = Partial<PasswordConfirmations>
+import { PasswordConfirmationsFakeScope } from './password_confirmations_fake_scope.ts'
+import type { PasswordConfirmationsFake, PasswordConfirmationsOverrides } from './types.ts'
 
 type FakeState = { state: 'idle' } | { state: 'active'; overrides: PasswordConfirmationsOverrides }
 

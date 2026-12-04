@@ -24,10 +24,17 @@ import {
   type PasswordConfirmations,
   type PasswordConfirmationsConfig,
   type PasswordConfirmationsDependencies,
+  type PasswordConfirmationsFake as RootPasswordConfirmationsFake,
+  type PasswordConfirmationsOverrides as RootPasswordConfirmationsOverrides,
   type ResolvedPasswordConfirmationsConfig,
 } from '../index.ts'
+import type {
+  PasswordConfirmationsFake as TypesPasswordConfirmationsFake,
+  PasswordConfirmationsOverrides as TypesPasswordConfirmationsOverrides,
+} from '../src/types.ts'
 import type passwordConfirmations from '../services/main.ts'
 import type PasswordConfirmationsProvider from '../providers/password_confirmations_provider.ts'
+import { readTsDoc } from './helpers/tsdoc.ts'
 import type {
   fakePasswordConfirmations,
   PasswordConfirmationsFake,
@@ -150,5 +157,23 @@ test.group('public types', () => {
     expectTypeOf<PasswordConfirmationsFake>().toExtend<Disposable>()
     expectTypeOf<PasswordConfirmationsFake['restore']>().toEqualTypeOf<() => void>()
     expectTypeOf<PasswordConfirmationsOverrides>().toEqualTypeOf<Partial<PasswordConfirmations>>()
+  })
+
+  test('root and ./types export the same testing types as ./testing', ({ expectTypeOf }) => {
+    expectTypeOf<TypesPasswordConfirmationsFake>().toEqualTypeOf<PasswordConfirmationsFake>()
+    expectTypeOf<TypesPasswordConfirmationsOverrides>().toEqualTypeOf<PasswordConfirmationsOverrides>()
+    expectTypeOf<RootPasswordConfirmationsFake>().toEqualTypeOf<PasswordConfirmationsFake>()
+    expectTypeOf<RootPasswordConfirmationsOverrides>().toEqualTypeOf<PasswordConfirmationsOverrides>()
+  })
+
+  test('PasswordConfirmationsFake.restore has an example that starts from the handle', async ({
+    assert,
+  }) => {
+    const doc = await readTsDoc('src/types.ts', 'PasswordConfirmationsFake', 'restore')
+    const examples = doc.tags.filter((tag) => tag.name === 'example').map((tag) => tag.text)
+    assert.isTrue(
+      examples.some((example) => /^```ts\nfake\.restore\(\)/.test(example.trim())),
+      `restore examples: ${JSON.stringify(examples)}`
+    )
   })
 })

@@ -7,10 +7,7 @@
  * file that was distributed with this source code.
  */
 
-/** Active test fake handle that restores the real confirmation service when disposed or restored. */
-export interface PasswordConfirmationsFake extends Disposable {
-  restore(): void
-}
+import type { PasswordConfirmationsFake } from './types.ts'
 
 type FakeScopeState = { state: 'active'; restore: () => void } | { state: 'restored' }
 
