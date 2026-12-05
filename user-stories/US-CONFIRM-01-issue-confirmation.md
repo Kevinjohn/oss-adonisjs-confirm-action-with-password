@@ -7,7 +7,7 @@ As a signed-in account holder, I want to confirm my password for a named sensiti
 **Entry:** Host-owned issuance endpoint calls `passwordConfirmations.confirmPassword(input, request)`; the package has no HTTP control.
 **Documentation:** [README usage and host requirements](../README.md#quick-example)
 **Source:** [`PasswordConfirmations.confirmPassword`](../src/password_confirmations.ts)
-**Coverage:** [`tests/password_confirmations.spec.ts`](../tests/password_confirmations.spec.ts)
+**Coverage:** [`tests/password_confirmations.spec.ts`](../tests/password_confirmations.spec.ts), [`tests/revocation.spec.ts`](../tests/revocation.spec.ts)
 
 ## Acceptance criteria
 
@@ -18,6 +18,7 @@ As a signed-in account holder, I want to confirm my password for a named sensiti
 - Default failed-attempt budget is 5 per account per minute, then a 20-minute block; `throttle: false` requires host throttling reserved before hash verification.
 
 - The service snapshots the current account input before either [Kit transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary). For a tracked session, supply its account ID, current revision (which can be `null`) and session handle. A passwordless account, or a missing hash or non-string password from a custom `readPasswordHash`, follows the wrong-password path. With the default reader, a `usersTable` row that is missing, has another email or has no string password throws a configuration `RuntimeException` before any attempt is charged. The verifier runs outside the transaction. A successful check starts the window, then the service reacquires the same account, checks permission again and persists the deadline. After the transaction succeeds, it resets the limiter. A reset failure propagates after the row is committed, leaving its ID unavailable; request a fresh confirmation and let the orphan expire. The returned `expiresAt` is epoch milliseconds.
+- Both issuance transactions depend on Account Kit's `withCurrent` session check. With the unpublished candidate described in the [effective-expiry reference](REFERENCE.md#targeted-integration-review-effective-session-idle-expiry), an idle-expired tracked session is refused before password verification at the first check, or after verification but before insertion at the second check, even when stored `expires_at` is in the future. This candidate result is not part of the published Account Kit `0.16.0` support claim.
 - Only the JSON projection contributes to the intent hash. Object keys sort by UTF-16 code units and array order matters. Unsupported values, sparse arrays, unsafe integers and nesting beyond depth 32 are refused. Negative zero hashes as zero. Use strings for identifiers outside the safe integer range. [Binding rules and edge cases](../tests/intent_hash.spec.ts)
 
 ## User flow
@@ -41,7 +42,7 @@ Scope: package service path; HTTP request validation, cross-site protection and 
 ```mermaid
 flowchart TD
     A["confirmPassword(input, request); snapshotCurrentAccount"] --> B{"buildConfirmationBinding validates, freezes canonical request and hashes it"}
-    B -->|Invalid| X["Binding or account/permission failure; no proof"]
+    B -->|Invalid| X["Binding, account/permission, or Kit session refusal; no proof"]
     B -->|Valid| C{"withCurrent accepts account and sign-in; configured authorize allows frozen request?"}
     C -->|No| X
     C -->|Yes| S["Read password hash if account has password; default reader throws RuntimeException when usersTable does not hold the account"]
@@ -70,4 +71,4 @@ flowchart TD
     R -->|Yes| Z["Return confirmation ID and expiry to caller"]
 ```
 
-**Code references:** [Entry/service and attempt reservation](../src/password_confirmations.ts), [request binding](../src/intent_hash.ts), [return and config types](../src/types.ts), [Kit account transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary)
+**Code references:** [Entry/service and attempt reservation](../src/password_confirmations.ts), [request binding](../src/intent_hash.ts), [return and config types](../src/types.ts), [Kit account transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary), [published and candidate session expiry](REFERENCE.md#targeted-integration-review-effective-session-idle-expiry)
