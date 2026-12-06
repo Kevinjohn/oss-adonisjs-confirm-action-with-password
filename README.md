@@ -36,7 +36,7 @@ transaction as your write.
 ## Install
 
 Requires Node.js 24+, AdonisJS 7, `@adonisjs/assembler` 8.x (dev dependency for configure) and
-Account Kit `0.16.0` with `strategy: 'session'` and `sessionManagement` enabled
+Account Kit `0.17.0` with `strategy: 'session'` and `sessionManagement` enabled
 ([0.11.1 release notes](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/tag/v0.11.1)):
 
 ```sh
@@ -286,7 +286,7 @@ ahead removes rows up to the skew early.
 
 | Package                                                                          | Role                                                                                                                                                                                                             |
 | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit)             | Core account lifecycle (required peer `0.16.0`)                                                                                                                                                                  |
+| [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit)             | Core account lifecycle (required peer `0.17.0`)                                                                                                                                                                  |
 | [Account Admission](https://github.com/Kevinjohn/oss-adonisjs-account-admission) | Domain allowlists, invitation evidence and approval queues                                                                                                                                                       |
 | [Access Control](https://github.com/Kevinjohn/oss-adonisjs-access-control)       | Team memberships, ranked roles and Bouncer abilities                                                                                                                                                             |
 | **Confirm Action with Password**                                                 | Step-up password confirmation (this package)                                                                                                                                                                     |
@@ -304,7 +304,7 @@ ahead removes rows up to the skew early.
 
 ## Supported AdonisJS versions
 
-Use AdonisJS 7, Node.js 24 or later and Account Kit 0.16.0 with the session strategy and
+Use AdonisJS 7, Node.js 24 or later and Account Kit 0.17.0 with the session strategy and
 `sessionManagement` enabled. Use a server-side session store so sign-out invalidates a copied
 session cookie. The release is tested on SQLite. PostgreSQL compatibility is unverified.
 

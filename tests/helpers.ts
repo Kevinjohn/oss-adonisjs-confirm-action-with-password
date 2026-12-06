@@ -179,8 +179,6 @@ export function makeSessionGuard() {
   }
 }
 
-const anyUrl = new Proxy({}, { get: () => (token: string) => `http://localhost/${token}` })
-
 export interface Fixture {
   app: ApplicationService
   db: Database
@@ -191,6 +189,8 @@ export interface Fixture {
   clock: { now: number }
   /** Account Kit notifications captured in place of mail: read tokens with `tokenFor`. */
   mail: ReturnType<typeof captureNotifications>
+  /** Raw tokens Account Kit passed to the `urls` callbacks, oldest first. */
+  urlTokens: readonly string[]
   createUser(email: string, password: string): Promise<number | string>
   login(
     email: string,
@@ -199,7 +199,7 @@ export interface Fixture {
   close(): Promise<void>
 }
 
-/** Boots a real AdonisJS app with Lucid, the limiter, Account Kit 0.16.0 and this package. */
+/** Boots a real AdonisJS app with Lucid, the limiter, Account Kit 0.17.0 and this package. */
 export async function bootFixture(
   options: {
     strategy?: 'session' | 'access_tokens'
@@ -214,6 +214,16 @@ export async function bootFixture(
     : await prepareConfiguredAppRoot(options.hostProfile)
   await options.prepareMigrations?.(root)
   const mail = captureNotifications()
+  const urlTokens: string[] = []
+  const anyUrl = new Proxy(
+    {},
+    {
+      get: () => (token: string) => {
+        urlTokens.push(token)
+        return `http://localhost/${token}`
+      },
+    }
+  )
   const ignitor = new IgnitorFactory()
     .withCoreProviders()
     .withCoreConfig()
@@ -310,6 +320,7 @@ export async function bootFixture(
     root,
     clock,
     mail,
+    urlTokens,
     makePasswordConfirmations: (config = {}) =>
       new PasswordConfirmations({
         kit,

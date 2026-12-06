@@ -7,6 +7,7 @@
  * file that was distributed with this source code.
  */
 
+import { strictEqual } from 'node:assert/strict'
 import { test } from '@japa/runner'
 import type { CurrentAccountInput } from '@kevinjohn/adonisjs-account-kit/types'
 import type { Fixture } from './helpers.ts'
@@ -16,7 +17,6 @@ const PW = 'pw-one-Original-7'
 const PW2 = 'Correct-Horse-9-battery'
 const request = { operation: 'transfer-ownership', scope: 'company-1', intent: { toUserId: 'u2' } }
 const DEAD = ['E_PASSWORD_CONFIRMATION_REQUIRED', 'E_ACCOUNT_KIT_INVALID_SESSION']
-const KIT_CANDIDATE_SHA = 'a9405ec295f9375bdd28c70644a2abfab6c0794f'
 
 let fixture: Fixture
 let users = 0
@@ -28,8 +28,15 @@ interface Account {
   other: CurrentAccountInput
 }
 
+/** The emailed token, checked against the raw token Account Kit passed to the `urls` callback. */
+function readMailedToken(kind: 'passwordResetProvision' | 'emailChangeProvision', to: string) {
+  const token = fixture.mail.tokenFor(kind, to)
+  strictEqual(token, fixture.urlTokens.at(-1), `${kind} link must carry the raw token`)
+  return token
+}
+
 /**
- * Every Account Kit 0.16.0 path that ends a sign-in or changes credentials or account state. Each
+ * Every Account Kit 0.17.0 path that ends a sign-in or changes credentials or account state. Each
  * returns the inputs a client could still present afterwards (kept sessions get their new revision).
  */
 const paths: Record<string, (account: Account) => Promise<CurrentAccountInput[]>> = {
@@ -53,7 +60,7 @@ const paths: Record<string, (account: Account) => Promise<CurrentAccountInput[]>
   },
   'password reset': async ({ email, input }) => {
     await fixture.kit.passwordReset.request({ email, clientKey: 'test-client' })
-    const token = fixture.mail.tokenFor('passwordResetProvision', email)
+    const token = readMailedToken('passwordResetProvision', email)
     await fixture.kit.passwordReset.reset({ token, password: PW2 })
     return [input]
   },
@@ -90,7 +97,7 @@ const paths: Record<string, (account: Account) => Promise<CurrentAccountInput[]>
       currentPassword: PW,
       newEmail,
     })
-    const token = fixture.mail.tokenFor('emailChangeProvision', newEmail)
+    const token = readMailedToken('emailChangeProvision', newEmail)
     await fixture.kit.emailPasswordManagement.completeEmailChange({ token })
     return [input]
   },
@@ -224,19 +231,12 @@ test.group('Revocation: every Account Kit path kills outstanding confirmations',
   }
 })
 
-test.group('Account Kit candidate: effective idle expiry revokes confirmations', (group) => {
+test.group('Account Kit effective idle expiry revokes confirmations', (group) => {
   group.setup(async () => {
-    if (process.env.ACCOUNT_KIT_CANDIDATE_SHA === KIT_CANDIDATE_SHA) {
-      fixture = await bootFixture()
-    }
-  })
-  group.teardown(async () => {
-    if (process.env.ACCOUNT_KIT_CANDIDATE_SHA === KIT_CANDIDATE_SHA) await fixture.close()
+    fixture = await bootFixture()
+    return () => fixture.close()
   })
   group.each.timeout(30_000)
-
-  const candidateOnly = (name: string, run: Parameters<typeof test>[1]) =>
-    test(name, run).skip(process.env.ACCOUNT_KIT_CANDIDATE_SHA !== KIT_CANDIDATE_SHA)
 
   const ageSessionPastIdleExpiry = async (input: CurrentAccountInput) => {
     const now = Date.now()
@@ -257,101 +257,90 @@ test.group('Account Kit candidate: effective idle expiry revokes confirmations',
     return sessionId
   }
 
-  candidateOnly(
-    'a tracked session past effective idle expiry cannot issue at either boundary',
-    async ({ assert }) => {
-      const { input } = await readFixtureAccount()
-      const sessionId = await ageSessionPastIdleExpiry(input)
-      const session = await fixture.db.from('account_sessions').where('id', sessionId).firstOrFail()
-      assert.isAbove(new Date(session.expires_at).getTime(), Date.now())
-      assert.isBelow(
-        new Date(session.last_seen_at).getTime(),
-        Date.now() - 30 * 24 * 60 * 60 * 1000
-      )
-      let verified = 0
-      const confirmations = fixture.makePasswordConfirmations({
-        verifyPassword: async () => {
-          verified++
-          return true
-        },
-      })
+  test('a tracked session past effective idle expiry cannot issue at either boundary', async ({
+    assert,
+  }) => {
+    const { input } = await readFixtureAccount()
+    const sessionId = await ageSessionPastIdleExpiry(input)
+    const session = await fixture.db.from('account_sessions').where('id', sessionId).firstOrFail()
+    assert.isAbove(new Date(session.expires_at).getTime(), Date.now())
+    assert.isBelow(new Date(session.last_seen_at).getTime(), Date.now() - 30 * 24 * 60 * 60 * 1000)
+    let verified = 0
+    const confirmations = fixture.makePasswordConfirmations({
+      verifyPassword: async () => {
+        verified++
+        return true
+      },
+    })
 
-      // The first withCurrent rejects before password verification or a confirmation write.
-      assert.equal(
-        await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
-        'E_ACCOUNT_KIT_INVALID_SESSION'
-      )
-      assert.equal(verified, 0)
-      assert.lengthOf(
-        await fixture.db.from('password_confirmations').where('account_session_id', sessionId),
-        0
-      )
+    // The first withCurrent rejects before password verification or a confirmation write.
+    assert.equal(
+      await readCallResult(confirmations.confirmPassword(input, { ...request, password: PW })),
+      'E_ACCOUNT_KIT_INVALID_SESSION'
+    )
+    assert.equal(verified, 0)
+    assert.lengthOf(
+      await fixture.db.from('password_confirmations').where('account_session_id', sessionId),
+      0
+    )
 
-      // The verifier runs between the two withCurrent calls. Expire the idle window there so the
-      // second check refuses before pruning or inserting any confirmation.
-      await fixture.db
-        .from('account_sessions')
-        .where('id', sessionId)
-        .update({ last_seen_at: new Date().toISOString() })
-      const betweenChecks = fixture.makePasswordConfirmations({
-        verifyPassword: async () => {
-          verified++
-          await fixture.db
-            .from('account_sessions')
-            .where('id', sessionId)
-            .update({ last_seen_at: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString() })
-          return true
-        },
-      })
-      assert.equal(
-        await readCallResult(betweenChecks.confirmPassword(input, { ...request, password: PW })),
-        'E_ACCOUNT_KIT_INVALID_SESSION'
-      )
-      assert.equal(verified, 1)
-      assert.lengthOf(
-        await fixture.db.from('password_confirmations').where('account_session_id', sessionId),
-        0
-      )
-    }
-  )
+    // The verifier runs between the two withCurrent calls. Expire the idle window there so the
+    // second check refuses before pruning or inserting any confirmation.
+    await fixture.db
+      .from('account_sessions')
+      .where('id', sessionId)
+      .update({ last_seen_at: new Date().toISOString() })
+    const betweenChecks = fixture.makePasswordConfirmations({
+      verifyPassword: async () => {
+        verified++
+        await fixture.db
+          .from('account_sessions')
+          .where('id', sessionId)
+          .update({ last_seen_at: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString() })
+        return true
+      },
+    })
+    assert.equal(
+      await readCallResult(betweenChecks.confirmPassword(input, { ...request, password: PW })),
+      'E_ACCOUNT_KIT_INVALID_SESSION'
+    )
+    assert.equal(verified, 1)
+    assert.lengthOf(
+      await fixture.db.from('password_confirmations').where('account_session_id', sessionId),
+      0
+    )
+  })
 
-  candidateOnly(
-    'a tracked session past effective idle expiry cannot spend or invoke the protected mutation',
-    async ({ assert }) => {
-      const confirmations = fixture.makePasswordConfirmations()
-      const { input } = await readFixtureAccount()
-      const { confirmationId } = await confirmations.confirmPassword(input, {
-        ...request,
-        password: PW,
-      })
-      const sessionId = await ageSessionPastIdleExpiry(input)
-      let mutations = 0
-      assert.equal(
-        await readCallResult(
-          confirmations.withConfirmation(input, { ...request, confirmationId }, async ({ trx }) => {
-            mutations++
-            await trx.table('effects').insert({ label: 'expired session mutation' })
-          })
-        ),
-        'E_ACCOUNT_KIT_INVALID_SESSION'
-      )
-      assert.equal(mutations, 0)
-      assert.lengthOf(
-        await fixture.db.from('effects').where('label', 'expired session mutation'),
-        0
-      )
-      const row = await fixture.db
-        .from('password_confirmations')
-        .where('id', confirmationId)
-        .firstOrFail()
-      assert.isNull(row.consumed_at)
-      assert.isAbove(new Date(row.expires_at).getTime(), Date.now())
-      const session = await fixture.db.from('account_sessions').where('id', sessionId).firstOrFail()
-      assert.isAbove(new Date(session.expires_at).getTime(), Date.now())
-      assert.isBelow(
-        new Date(session.last_seen_at).getTime(),
-        Date.now() - 30 * 24 * 60 * 60 * 1000
-      )
-    }
-  )
+  test('a tracked session past effective idle expiry cannot spend or invoke the protected mutation', async ({
+    assert,
+  }) => {
+    const confirmations = fixture.makePasswordConfirmations()
+    const { input } = await readFixtureAccount()
+    const { confirmationId } = await confirmations.confirmPassword(input, {
+      ...request,
+      password: PW,
+    })
+    const sessionId = await ageSessionPastIdleExpiry(input)
+    let mutations = 0
+    assert.equal(
+      await readCallResult(
+        confirmations.withConfirmation(input, { ...request, confirmationId }, async ({ trx }) => {
+          mutations++
+          await trx.table('effects').insert({ label: 'expired session mutation' })
+        })
+      ),
+      'E_ACCOUNT_KIT_INVALID_SESSION'
+    )
+    assert.equal(mutations, 0)
+    assert.lengthOf(await fixture.db.from('effects').where('label', 'expired session mutation'), 0)
+    const row = await fixture.db
+      .from('password_confirmations')
+      .where('id', confirmationId)
+      .firstOrFail()
+    assert.isNull(row.consumed_at)
+    assert.isAbove(new Date(row.expires_at).getTime(), Date.now())
+    const session = await fixture.db.from('account_sessions').where('id', sessionId).firstOrFail()
+    assert.isAbove(new Date(session.expires_at).getTime(), Date.now())
+    assert.isBelow(new Date(session.last_seen_at).getTime(), Date.now() - 30 * 24 * 60 * 60 * 1000)
+  })
 })

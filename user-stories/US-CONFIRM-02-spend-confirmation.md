@@ -14,7 +14,7 @@ As a signed-in account holder, I want the application to spend my confirmation w
 - The host sends a non-empty confirmation ID and the same `operation` and `scope` strings, each 1–255 UTF-16 code units, plus the required canonicalisable JSON intent. The ID is opaque. An outstanding legacy UUID proof can still be spent if it satisfies the same checks. The host owns the form and route.
 - A matching live confirmation is marked consumed before `run`. The mark and host change share the Kit transaction. In `withConfirmation`, `run(context, confirmed)` receives the same deeply frozen canonical `{ operation, scope, intent }` used for binding and passed to the configured policy. Use `confirmed` as the source for the protected write. A direct `consume` snapshots and validates its own request and returns no snapshot. A `run` that returns normally commits the spend even if its own update affects no rows.
 - A missing, expired, consumed, mismatched or revoked confirmation is rejected; rollback of `run` also rolls back the spend. A request that fails binding (invalid `operation`, `scope` or `intent`, 400), has no registered sign-in, or fails host authorisation is refused before any row is updated.
-- `withConfirmation` enters Account Kit's `withCurrent` before consuming the row or invoking `run`. Under the unpublished candidate in the [effective-expiry reference](REFERENCE.md#targeted-integration-review-effective-session-idle-expiry), a tracked session past `last_seen_at + idleExpiry` is refused even when the session and confirmation rows have future stored deadlines; the confirmation stays unspent and the protected callback does not run. This candidate result is not part of the published Account Kit `0.16.0` support claim.
+- `withConfirmation` enters Account Kit's `withCurrent` before consuming the row or invoking `run`. Under the [effective idle expiry](REFERENCE.md#effective-session-idle-expiry), a tracked session past `last_seen_at + idleExpiry` is refused even when the session and confirmation rows have future stored deadlines; the confirmation stays unspent and the protected callback does not run.
 
 - If Kit reports `E_ACCOUNT_KIT_POST_COMMIT` with `committed === true`, the spend and transaction writes are already stored. The host checks the stored outcome before deciding how to respond. [README errors](../README.md#errors)
 - Both deadlines apply strictly. A larger configured window cannot extend the issued deadline and a shorter one applies immediately. Equality with either deadline refuses the spend, as does a clock value earlier than `verified_at`. One conditional update must affect exactly one row, so competing callers cannot commit the same proof twice. `withConfirmation` returns the callback result and `consume` resolves without a value. The callback must write through `context.trx` for its changes to roll back with the spend. Keep it database-only because [Kit can retry SQLite transaction work](REFERENCE.md#kit-transaction-and-sign-in-boundary).
@@ -44,7 +44,7 @@ flowchart TD
     A["withConfirmation(input, request, run)"] --> S{"buildConfirmationBinding validates, freezes and hashes before Kit transaction"}
     S -->|Valid request| B{"authentication.withCurrent accepts snapshotted input?"}
     S -->|Invalid request| C2
-    B -->|No| X["Kit refusal before consume; candidate also checks effective idle expiry"]
+    B -->|No| X["Kit refusal before consume, including effective idle expiry"]
     B -->|Yes| C{"#consume: registry sign-in ID present?"}
     A2["Caller already inside withCurrent calls consume(context, request)"] --> A3["buildConfirmationBinding validates, freezes and hashes in caller transaction"]
     A3 -->|Valid request| C
@@ -71,4 +71,4 @@ flowchart TD
     G -->|Committed with follow-up error| K["Propagate Kit error; spend and protected writes remain stored"]
 ```
 
-**Code references:** [Methods](../src/password_confirmations.ts), [canonical binding](../src/intent_hash.ts), [transaction context types](../src/types.ts), [Kit account transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary), [published and candidate session expiry](REFERENCE.md#targeted-integration-review-effective-session-idle-expiry)
+**Code references:** [Methods](../src/password_confirmations.ts), [canonical binding](../src/intent_hash.ts), [transaction context types](../src/types.ts), [Kit account transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary), [effective session expiry](REFERENCE.md#effective-session-idle-expiry)
