@@ -18,6 +18,14 @@ Package source baseline: `5d5d07ad884529822097f4e42e93d53ec70fa443` (v0.11.1). T
 - Account Kit session and credential invalidation integration: package contract and evidence in [README](../README.md#key-boundaries) and [`tests/revocation.spec.ts`](../tests/revocation.spec.ts).
 - User instructions: [README usage and host rules](../README.md#quick-example), [throttling configuration](../README.md#configuration-and-host-contracts), [origin guidance](../README.md#key-boundaries). No interactive guide or built-in route exists.
 
+## Targeted integration review: effective session idle expiry
+
+This targeted refresh is pinned to confirmation-package preparation head [`78e6115f7f4e90783af1b5331926bca07e23b57b`](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/commit/78e6115f7f4e90783af1b5331926bca07e23b57b). It covers [US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md) issuance and [US-CONFIRM-02](US-CONFIRM-02-spend-confirmation.md) spending only.
+
+The published dependency remains Account Kit `0.16.0`, at [source commit `354d2c10ce6b8c2fb1125003dab86ccbacbc2328`](https://github.com/Kevinjohn/oss-adonisjs-account-kit/commit/354d2c10ce6b8c2fb1125003dab86ccbacbc2328). That release checks a tracked session's stored `expires_at`, clamped by `absoluteExpiry`; it does not derive an additional idle deadline from `last_seen_at` ([published `requireLiveSession`](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/354d2c10ce6b8c2fb1125003dab86ccbacbc2328/src/session_tracking.ts#L57-L76)). The package's published peer and development pins remain unchanged.
+
+The unpublished candidate at [Account Kit source commit `a9405ec295f9375bdd28c70644a2abfab6c0794f`](https://github.com/Kevinjohn/oss-adonisjs-account-kit/commit/a9405ec295f9375bdd28c70644a2abfab6c0794f) computes an effective session deadline from the earlier of stored expiry and `last_seen_at + idleExpiry`, then applies `absoluteExpiry` ([calculation](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/a9405ec295f9375bdd28c70644a2abfab6c0794f/src/session_expiry.ts#L22-L36), [session refusal](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/a9405ec295f9375bdd28c70644a2abfab6c0794f/src/session_tracking.ts#L57-L76)). Candidate-only cases in [`tests/revocation.spec.ts`](../tests/revocation.spec.ts) exercise that behaviour at both issuance checks and before spending. These cases are opt-in with `ACCOUNT_KIT_CANDIDATE_SHA=a9405ec295f9375bdd28c70644a2abfab6c0794f`; candidate evidence does not establish a published-release contract.
+
 Status records source availability, not test execution. `Current` means the API can be called when the stated Account Kit and host conditions hold; tests are linked as evidence only.
 
 ## Kit transaction and sign-in boundary
