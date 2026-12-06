@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-06
+
+- Require Account Kit `0.17.0` exactly. Upgrade the packages together.
+- Refuse issuing or spending a confirmation once the sign-in has been idle for longer than Account
+  Kit's `idleExpiry`, even when its stored expiry is later. Account Kit `0.17.0` applies this
+  effective idle expiry in `withCurrent`.
 - Report, through `NODE_DEBUG`, a policy loader that password-only mode ignores.
 - Prune with three index-driven deletes, each committed on its own, instead of one statement that
   scanned the table.
