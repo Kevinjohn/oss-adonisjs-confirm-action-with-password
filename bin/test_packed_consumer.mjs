@@ -23,7 +23,7 @@ const hostDependencies = {
   '@vinejs/vine': '4.4.0',
   '@types/node': '24.19.2',
   '@types/luxon': '3.7.6',
-  '@poppinss/ts-exec': '1.5.1',
+  '@poppinss/ts-exec': '1.5.2',
   'better-sqlite3': '13.0.3',
   'luxon': '3.7.2',
   'youch': '4.1.1',
