@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.12.1 - 2026-12-07
+
+- Require Account Kit `0.17.2` exactly. Upgrade the packages together.
+
 ## 0.12.0 - 2026-12-06
 
 - Require Account Kit `0.17.0` exactly. Upgrade the packages together.

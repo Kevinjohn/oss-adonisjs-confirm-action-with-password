@@ -194,7 +194,8 @@ test.group('configure', () => {
     } finally {
       await rm(root, { recursive: true, force: true })
     }
-  }).timeout(30_000)
+    // Fixture setup and three Ace reruns need this budget under coverage.
+  }).timeout(45_000)
 
   test('a rerun against a config relying on the default table names does not warn', async ({
     assert,
