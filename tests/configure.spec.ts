@@ -194,7 +194,7 @@ test.group('configure', () => {
     } finally {
       await rm(root, { recursive: true, force: true })
     }
-    // The real fixture setup plus three Ace reruns exceeds Japa's default timeout under coverage.
+    // Fixture setup and three Ace reruns need this budget under coverage.
   }).timeout(45_000)
 
   test('a rerun against a config relying on the default table names does not warn', async ({
