@@ -1,6 +1,6 @@
 # User story catalogue
 
-Source reviewed against `5d5d07ad884529822097f4e42e93d53ec70fa443` (v0.11.1), with Account Kit 0.16.0 pinned at that baseline. The current package requires Account Kit 0.17.2; historical Kit source links point at its 0.17.0 tag commit `bb9864169f417e6fb35066b3293470741024aa37`. The catalogue covers account-holder, host, test-author and release-maintainer journeys. Tests and examples provide supporting evidence, not runtime verification.
+Source reviewed against `5d5d07ad884529822097f4e42e93d53ec70fa443` (v0.11.1), with Account Kit 0.16.0 pinned at that baseline. The current package requires Account Kit 0.17.3; historical Kit source links point at its 0.17.0 tag commit `bb9864169f417e6fb35066b3293470741024aa37`. The catalogue covers account-holder, host, test-author and release-maintainer journeys. Tests and examples provide supporting evidence, not runtime verification.
 
 ## Index
 
