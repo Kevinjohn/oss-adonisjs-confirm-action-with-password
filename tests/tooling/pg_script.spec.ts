@@ -1,56 +1,15 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { rmSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { test } from '@japa/runner'
-import {
-  captureChildOutput,
-  collectExit,
-  isAlive,
-  processIdentity,
-  waitForFile,
-} from '../helpers/child_process.ts'
+import { registerCancellationCleanup } from '../helpers/cancellation.ts'
+import { captureChildOutput, collectExit, isAlive, waitForFile } from '../helpers/child_process.ts'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const runnerPath = path.join(repoRoot, 'bin/pg.sh')
-const activeFixtures = new Set<Fixture>()
-let suiteCancellationStarted = false
-
-for (const [signal, status] of [
-  ['SIGTERM', 143],
-  ['SIGINT', 130],
-  ['SIGHUP', 129],
-] as const) {
-  process.on(signal, () => {
-    if (suiteCancellationStarted) return
-    suiteCancellationStarted = true
-    for (const fixture of activeFixtures) {
-      for (const filePath of [fixture.releaseCreate, fixture.releasePull, fixture.testTerminated]) {
-        try {
-          writeFileSync(filePath, '')
-        } catch {}
-      }
-      if (fixture.child?.pid && !fixture.childClosed) {
-        try {
-          process.kill(-fixture.child.pid, signal)
-        } catch {}
-      }
-    }
-    setTimeout(() => {
-      for (const fixture of activeFixtures) {
-        if (fixture.child?.pid && !fixture.childClosed) {
-          try {
-            process.kill(-fixture.child.pid, 'SIGKILL')
-          } catch {}
-        }
-        rmSync(fixture.directory, { recursive: true, force: true })
-      }
-      process.exit(status)
-    }, 2_000)
-  })
-}
 
 type Fixture = {
   directory: string
@@ -83,14 +42,65 @@ type Fixture = {
   testChildPid: string
   childPid: string
   dockerChildPid: string
-  daemonChildPid: string
-  daemonChildIdentity: string
+  releaseDescendant: string
+  descendantDone: string
+  latePublication: string
   groupProbe: string
   groupReprobe: string
   groupSignal: string
   env: NodeJS.ProcessEnv
   child?: ChildProcess
   childClosed: boolean
+  completion?: Awaited<ReturnType<typeof captureChildOutput>>['closed']
+  dispose(): Promise<void>
+}
+
+async function cleanupFixture(fixture: Fixture) {
+  const { child, completion } = fixture
+  if (child?.pid && completion && !fixture.childClosed) {
+    const closed = completion.then(
+      () => true,
+      () => true
+    )
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
+    if (!(await Promise.race([closed, delay(15_000, false, { ref: false })]))) {
+      for (const file of [
+        fixture.releaseCreate,
+        fixture.releasePull,
+        fixture.releaseStart,
+        fixture.releaseReady,
+        fixture.releaseRemove,
+        fixture.releaseLaunch,
+        fixture.releaseList,
+        fixture.testTerminated,
+      ])
+        await writeFile(file, '')
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      await Promise.race([closed, delay(2000, false, { ref: false })])
+    }
+  }
+  if (fixture.env.MOCK_LINGERING_DESCENDANT === '1') {
+    await writeFile(fixture.releaseDescendant, '')
+    const record = await readFile(fixture.childPid, 'utf8').catch(() => '')
+    const pid = Number(record)
+    if (/^[1-9]\d*\n$/.test(record) && Number.isSafeInteger(pid) && (await isAlive(pid))) {
+      // The descendant can also have stopped on the launcher signal. No PID record is signalled.
+      const deadline = Date.now() + 2000
+      while (Date.now() < deadline && (await isAlive(pid))) {
+        if (
+          await readFile(fixture.descendantDone, 'utf8').then(
+            () => true,
+            () => false
+          )
+        )
+          break
+        await delay(20)
+      }
+    }
+  }
+  child?.stdout?.destroy()
+  child?.stderr?.destroy()
+  await rm(fixture.directory, { recursive: true, force: true })
 }
 
 async function makeFixture(
@@ -120,6 +130,7 @@ async function makeFixture(
   const directory = await mkdtemp(path.join(os.tmpdir(), 'confirm-action-pg-script-'))
   const bin = path.join(directory, 'bin')
   await mkdir(bin)
+  let disposal: Promise<void> | undefined
   const fixture: Fixture = {
     directory,
     bin,
@@ -151,57 +162,23 @@ async function makeFixture(
     testChildPid: path.join(directory, 'test-child.pid'),
     childPid: path.join(directory, 'descendant.pid'),
     dockerChildPid: path.join(directory, 'docker-child.pid'),
-    daemonChildPid: path.join(directory, 'daemon-child.pid'),
-    daemonChildIdentity: path.join(directory, 'daemon-child.identity'),
+    releaseDescendant: path.join(directory, 'release-descendant'),
+    descendantDone: path.join(directory, 'descendant-done'),
+    latePublication: path.join(directory, 'late-publication'),
     groupProbe: path.join(directory, 'group-probe-seen'),
     groupReprobe: path.join(directory, 'group-reprobed'),
     groupSignal: path.join(directory, 'group-signaled'),
     env: {},
     childClosed: false,
+    dispose: () => (disposal ??= cleanupFixture(fixture)),
   }
+  const unregisterCancellation = registerCancellationCleanup(fixture.dispose)
   registerCleanup(async () => {
-    activeFixtures.delete(fixture)
-    await writeFile(fixture.releaseCreate, '')
-    await writeFile(fixture.releasePull, '')
-    await writeFile(fixture.releaseStart, '')
-    await writeFile(fixture.releaseReady, '')
-    await writeFile(fixture.releaseRemove, '')
-    await writeFile(fixture.releaseLaunch, '')
-    await writeFile(fixture.releaseList, '')
-    await writeFile(fixture.testTerminated, '')
-    const child = fixture.child
-    if (child?.pid) {
-      const closed = fixture.childClosed
-        ? Promise.resolve()
-        : new Promise<void>((resolve) => child.once('close', () => resolve()))
-      if (!fixture.childClosed) {
-        child.kill('SIGTERM')
-        await closed
-      }
-      const pidContents = await readFile(fixture.childPid, 'utf8').catch(() => '')
-      const [pidValue, identity] = pidContents.trim().split(/\s+/)
-      const pid = Number(pidValue)
-      const alive = Number.isSafeInteger(pid) && pid > 1 ? await isAlive(pid) : false
-      if (alive && identity && (await processIdentity(pid)) === identity) {
-        process.kill(pid, 'SIGKILL')
-      }
+    try {
+      await fixture.dispose()
+    } finally {
+      unregisterCancellation()
     }
-    const daemonPidContents = await readFile(fixture.daemonChildPid, 'utf8').catch(() => '')
-    const daemonPid = Number(daemonPidContents.trim())
-    const daemonIdentity = await readFile(fixture.daemonChildIdentity, 'utf8').catch(() => '')
-    if (
-      Number.isSafeInteger(daemonPid) &&
-      daemonPid > 1 &&
-      daemonIdentity &&
-      (await processIdentity(daemonPid)) === daemonIdentity.trim()
-    ) {
-      try {
-        process.kill(-daemonPid, 'SIGKILL')
-      } catch {}
-    }
-    child?.stdout?.destroy()
-    child?.stderr?.destroy()
-    await rm(directory, { recursive: true, force: true })
   })
 
   const dockerScript = [
@@ -244,10 +221,7 @@ async function makeFixture(
     '    printf \'%s\\n\' "$container_name" "$owner" "$mode" > "$MOCK_METADATA"',
     '  fi',
     '  if [[ "${MOCK_DELAYED_CREATE_PUBLICATION:-0}" == 1 ]]; then',
-    '    export MOCK_PENDING_NAME="$container_name" MOCK_PENDING_OWNER="$owner" MOCK_PENDING_MODE="$mode"',
-    `    setsid bash -c 'sleep 0.3; printf "%s\\n" fixture-container > "$MOCK_CREATED"; printf "%s\\n" "$MOCK_PENDING_NAME" "$MOCK_PENDING_OWNER" "$MOCK_PENDING_MODE" > "$MOCK_METADATA"' >/dev/null 2>&1 &`,
-    '    printf \'%s\\n\' "$!" > "$MOCK_DAEMON_CHILD_PID"',
-    '    awk \'{print $22}\' "/proc/$(cat "$MOCK_DAEMON_CHILD_PID")/stat" > "$MOCK_DAEMON_CHILD_IDENTITY"',
+    '    printf \'%s\\n\' "$container_name" "$owner" "$mode" > "$MOCK_METADATA.pending"',
     '  fi',
     '  touch "$MOCK_CREATE_STARTED"',
     '  if [[ "${MOCK_WAIT_FOR_CREATE:-0}" == 1 ]]; then',
@@ -284,6 +258,12 @@ async function makeFixture(
     '    fi',
     '    shift',
     '  done',
+    '  if [[ -n "$invocation" && -f "$MOCK_METADATA.pending" ]]; then',
+    '    mv "$MOCK_METADATA.pending" "$MOCK_METADATA"',
+    '    printf \'%s\\n\' fixture-container > "$MOCK_CREATED"',
+    '    touch "$MOCK_LATE_PUBLICATION"',
+    '    exit 0',
+    '  fi',
     '  if [[ -f "$MOCK_CREATED" && -f "$MOCK_METADATA" ]]; then',
     '    metadata=()',
     '    while IFS= read -r line; do metadata[${#metadata[@]}]="$line"; done < "$MOCK_METADATA"',
@@ -315,10 +295,16 @@ async function makeFixture(
     '  while [[ ! -e "$MOCK_TEST_TERMINATED" ]]; do sleep 0.02; done',
     'fi',
     'if [[ "${MOCK_LINGERING_DESCENDANT:-0}" == 1 ]]; then',
-    '  sleep 30 &',
-    '  child=$!',
-    '  identity="$(awk \'{print $22}\' "/proc/$child/stat")"',
-    '  printf \'%s %s\\n\' "$child" "$identity" > "$MOCK_CHILD_PID"',
+    '  (',
+    "    trap 'exit 0' TERM",
+    '    attempts=0',
+    '    until [[ -e "$MOCK_RELEASE_DESCENDANT" ]]; do',
+    '      if (( attempts++ >= 400 )); then exit 2; fi',
+    '      sleep 0.025',
+    '    done',
+    '    touch "$MOCK_DESCENDANT_DONE"',
+    '  ) &',
+    '  printf \'%s\\n\' "$!" > "$MOCK_CHILD_PID"',
     '  exit 0',
     'fi',
   ].join('\n')
@@ -361,8 +347,9 @@ async function makeFixture(
     MOCK_TEST_CHILD_PID: fixture.testChildPid,
     MOCK_CHILD_PID: fixture.childPid,
     MOCK_DOCKER_CHILD_PID: fixture.dockerChildPid,
-    MOCK_DAEMON_CHILD_PID: fixture.daemonChildPid,
-    MOCK_DAEMON_CHILD_IDENTITY: fixture.daemonChildIdentity,
+    MOCK_RELEASE_DESCENDANT: fixture.releaseDescendant,
+    MOCK_DESCENDANT_DONE: fixture.descendantDone,
+    MOCK_LATE_PUBLICATION: fixture.latePublication,
     MOCK_IMAGE_PRESENT: options.missingImage ? '0' : '1',
     MOCK_WAIT_FOR_PULL: options.waitForPull ? '1' : '0',
     MOCK_PARTIAL_CREATE_BEFORE_WAIT: options.partialCreateBeforeWait ? '1' : '0',
@@ -430,9 +417,9 @@ async function start(fixture: Fixture, mode: 'start' | 'stop' | 'test' = 'test')
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   fixture.child = child
-  activeFixtures.add(fixture)
   child.once('close', () => (fixture.childClosed = true))
   const output = await captureChildOutput(child)
+  fixture.completion = output.closed
   return { child, output }
 }
 
@@ -610,13 +597,12 @@ test('reconciles a container published after the first empty cleanup lookup', as
   })
   const { child, output } = await start(fixture)
   await waitForFile(fixture.createStarted)
-  const daemonPidContents = await readFile(fixture.daemonChildPid, 'utf8')
-  const daemonPid = Number(daemonPidContents.trim())
   process.kill(-child.pid!, 'SIGTERM')
   const result = await collectExit(child, output)
   const log = await readFile(fixture.dockerLog, 'utf8')
   assert.equal(result.code, 143, result.text)
-  assert.isFalse(await isAlive(daemonPid))
+  assert.equal(await readFile(fixture.latePublication, 'utf8'), '')
+  assert.isAtLeast(log.split('container ls -aq').length - 1, 2)
   assert.match(log, /container rm -fv fixture-container/)
   assert.notMatch(result.text, /Cleanup failed|Usage:/)
   await assert.rejects(() => readFile(fixture.created), /ENOENT/)
@@ -635,16 +621,17 @@ test('bounds a blocked Docker removal and preserves the cancellation result', as
   await waitForFile(fixture.startStarted)
   process.kill(-child.pid!, 'SIGTERM')
   await waitForFile(fixture.removeStarted)
+  const dockerPidContents = await readFile(fixture.dockerChildPid, 'utf8')
+  const dockerPid = Number(dockerPidContents.trim())
   const startedAt = Date.now()
   const result = await collectExit(child, output)
   const elapsed = Date.now() - startedAt
-  const dockerPidContents = await readFile(fixture.dockerChildPid, 'utf8')
-  const dockerPid = Number(dockerPidContents.trim())
   const log = await readFile(fixture.dockerLog, 'utf8')
   assert.equal(result.code, 143, result.text)
   assert.isBelow(elapsed, 25_000)
   assert.isFalse(await isAlive(dockerPid))
   assert.match(log, /container rm -fv fixture-container/)
+  await assert.rejects(() => readFile(fixture.created), /ENOENT/)
 }).timeout(30_000)
 
 test('bounds a stalled container create and cleans up its child and partial container', async ({
@@ -807,14 +794,10 @@ test('reaps test descendants when the test leader exits first', async ({ cleanup
   const result = await run(fixture)
   assert.equal(result.code, 0, result.text)
   const childPidContents = await readFile(fixture.childPid, 'utf8')
-  const [pidText, identity] = childPidContents.trim().split(/\s+/)
-  const pid = Number(pidText)
-  const alive = await isAlive(pid)
-  assert.isFalse(alive)
-  if (!alive || (await processIdentity(pid)) !== identity)
-    await rm(fixture.childPid, { force: true })
-  await writeFile(fixture.childPid, `${process.pid} old-process-identity\n`)
-  assert.equal(await isAlive(process.pid), true)
+  const pid = Number(childPidContents)
+  assert.match(childPidContents, /^[1-9]\d*\n$/)
+  assert.isFalse(await isAlive(pid))
+  await assert.rejects(() => readFile(fixture.descendantDone), /ENOENT/)
 }).timeout(10_000)
 
 test('does not probe or signal a process group again after observing it absent', async ({

@@ -32,6 +32,7 @@ lookup_results=''
 pending_signal=''
 launching_command=false
 retiring_child=false
+cleaning_up=false
 
 capture_tracked_output() {
   local timeout=$1 result=0
@@ -104,15 +105,19 @@ run_tracked_command() {
   else
     if ! reap_child_group; then
       echo "Cleanup failed for PostgreSQL command process group $child" >&2
-      if [ -n "$pending_signal" ]; then exit "$(signal_status "$pending_signal")"; fi
-      exit 124
+      if [ -n "$pending_signal" ]; then result=$(signal_status "$pending_signal"); fi
+      if [ "$cleaning_up" != true ]; then exit "$result"; fi
+      child=''
+      return "$result"
     fi
     wait "$tracked_pid" 2>/dev/null || true
   fi
   if ! reap_child_group; then
     echo "Cleanup failed for PostgreSQL test process group $child" >&2
     if [ "$result" -eq 0 ]; then result=1; fi
-    exit "$result"
+    if [ "$cleaning_up" != true ]; then exit "$result"; fi
+    child=''
+    return "$result"
   fi
   if [ -n "$pending_signal" ]; then result=$(signal_status "$pending_signal"); fi
   return "$result"
@@ -168,6 +173,7 @@ cleanup() {
   local result=$1
   trap - EXIT
   trap ':' HUP INT TERM
+  cleaning_up=true
   # A signal received while assigning a newly launched child is deferred until the
   # launch is complete. Keep its status, but do not let it abort owned cleanup commands.
   pending_signal=''
