@@ -409,22 +409,23 @@ test('interrupting the tooling suite releases detached check-changed children', 
 async function ownDescendant(
   fixture: Fixture,
   cleanup: (callback: () => void | Promise<void>) => void,
-  procRoot = '/proc'
-): Promise<{ pid: number; identity: string | undefined; group: number }> {
+  procRoot?: string
+): Promise<{ pid: number; identity: string; group: number }> {
   const pid = await waitForPid(fixture.ready)
   const identity = await processIdentity(pid, procRoot)
   const group = processGroup(pid)
+  assert.ok(identity, `worker ${pid} has no verified process identity`)
   assert.ok(group, `worker ${pid} has no process group`)
   cleanup(async () => {
     if (!(await isAlive(pid))) return
-    if (identity && (await processIdentity(pid, procRoot)) !== identity) return
+    if ((await processIdentity(pid, procRoot)) !== identity) return
     const currentGroup = processGroup(pid)
     if (currentGroup === group) {
       try {
         process.kill(-group, 'SIGKILL')
       } catch {}
     }
-    if (identity && (await processIdentity(pid, procRoot)) === identity) {
+    if ((await processIdentity(pid, procRoot)) === identity) {
       try {
         process.kill(pid, 'SIGKILL')
       } catch {}
@@ -495,7 +496,7 @@ test('cancels a worker when proc-based identity probing is unavailable', async (
     cleanup,
     path.join(fixture.directory, 'missing-proc')
   )
-  assert.equal(descendant.identity, undefined)
+  assert.match(descendant.identity, /worker\.js/)
   child.kill('SIGTERM')
   const result = await collectExit(child, output)
   assert.equal(result.code, 143, result.text)

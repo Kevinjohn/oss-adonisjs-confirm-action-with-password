@@ -50,10 +50,9 @@ export async function processIdentity(pid: number, procRoot?: string): Promise<s
       .split(/\s+/)
     return fields[19]
   } catch (error) {
-    if (procRoot !== undefined) return undefined
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined
     try {
-      const identity = execFileSync('ps', ['-o', 'lstart=,command=', '-p', String(pid)], {
+      const identity = execFileSync('ps', ['-o', 'lstart=', '-o', 'command=', '-p', String(pid)], {
         encoding: 'utf8',
       }).trim()
       return identity || undefined
