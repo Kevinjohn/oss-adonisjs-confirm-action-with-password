@@ -32,6 +32,7 @@ fi
 
 container=''
 child=''
+create_output=''
 pending_signal=''
 launching_command=false
 
@@ -56,6 +57,50 @@ signal_status() {
   esac
 }
 
+run_tracked_command() {
+  local result
+  launching_command=true
+  "$@" &
+  child=$!
+  launching_command=false
+  if [ -n "$pending_signal" ]; then exit "$(signal_status "$pending_signal")"; fi
+  if wait "$child"; then result=0; else result=$?; fi
+  if ! reap_child_group; then
+    echo "Cleanup failed for PostgreSQL test process group $child" >&2
+    if [ "$result" -eq 0 ]; then result=1; fi
+    exit "$result"
+  fi
+  return "$result"
+}
+
+reap_child_group() {
+  local attempt
+  if [ -z "$child" ]; then return 0; fi
+  if ! kill -0 -- "-$child" 2>/dev/null; then
+    child=''
+    return 0
+  fi
+  kill -TERM -- "-$child" 2>/dev/null || true
+  for ((attempt = 0; attempt < 50; attempt++)); do
+    if ! kill -0 -- "-$child" 2>/dev/null; then
+      child=''
+      return 0
+    fi
+    sleep 0.1
+  done
+  if (( attempt == 50 )); then
+    kill -KILL -- "-$child" 2>/dev/null || true
+    for ((attempt = 0; attempt < 50; attempt++)); do
+      if ! kill -0 -- "-$child" 2>/dev/null; then
+        child=''
+        return 0
+      fi
+      sleep 0.1
+    done
+  fi
+  return 1
+}
+
 # ShellCheck does not follow the signal traps into this function.
 # shellcheck disable=SC2329
 handle_signal() {
@@ -68,45 +113,29 @@ handle_signal() {
 # ShellCheck does not follow the EXIT trap into this function.
 # shellcheck disable=SC2329
 cleanup() {
-  local result=$1 attempt
+  local result=$1
   trap - EXIT
   trap '' HUP INT TERM
-  if [ -n "$child" ]; then
-    local group_present=true
-    if ! kill -0 -- "-$child" 2>/dev/null; then
-      group_present=false
-    else
-      kill -TERM -- "-$child" 2>/dev/null || true
-      for ((attempt = 0; attempt < 50; attempt++)); do
-        sleep 0.1
-        if ! kill -0 -- "-$child" 2>/dev/null; then
-          group_present=false
-          break
-        fi
-      done
-      if [ "$group_present" = true ]; then
-        kill -KILL -- "-$child" 2>/dev/null || true
-        for ((attempt = 0; attempt < 50; attempt++)); do
-          sleep 0.1
-          if ! kill -0 -- "-$child" 2>/dev/null; then
-            group_present=false
-            break
-          fi
-        done
-      fi
-    fi
-    if [ "$group_present" = true ]; then
-      echo "Cleanup failed for PostgreSQL test process group $child" >&2
-      if [ "$result" -eq 0 ]; then result=1; fi
-    fi
+  if [ -n "$child" ] && ! reap_child_group; then
+    echo "Cleanup failed for PostgreSQL test process group $child" >&2
+    if [ "$result" -eq 0 ]; then result=1; fi
     wait "$child" 2>/dev/null || true
     child=''
   fi
-  if [ -n "$container" ] && ! docker container rm -fv "$container" >/dev/null; then
-    echo "Cleanup failed for PostgreSQL container $container" >&2
-    if [ "$result" -eq 0 ]; then result=1; fi
-  elif [ -z "$container" ] && ! remove_invocation_container; then
+  if [ -n "$container" ]; then
+    if ! docker container rm -fv "$container" >/dev/null; then
+      echo "Cleanup failed for PostgreSQL container $container; retrying by invocation label" >&2
+      if ! remove_invocation_container; then
+        echo "Cleanup failed for PostgreSQL invocation $invocation_id" >&2
+        if [ "$result" -eq 0 ]; then result=1; fi
+      fi
+    fi
+  elif ! remove_invocation_container; then
     echo "Cleanup failed for PostgreSQL invocation $invocation_id" >&2
+    if [ "$result" -eq 0 ]; then result=1; fi
+  fi
+  if [ -n "$create_output" ] && ! rm -f "$create_output"; then
+    echo "Cleanup failed to remove temporary Docker create output $create_output" >&2
     if [ "$result" -eq 0 ]; then result=1; fi
   fi
   exit "$result"
@@ -116,16 +145,26 @@ trap 'handle_signal HUP' HUP
 trap 'handle_signal INT' INT
 trap 'handle_signal TERM' TERM
 
-launching_command=true
+set -m
+if ! docker image inspect postgres:16 >/dev/null 2>&1; then
+  pull_status=0
+  run_tracked_command docker image pull postgres:16 || pull_status=$?
+  if [ "$pull_status" -ne 0 ]; then exit "$pull_status"; fi
+fi
+
+create_output="$(mktemp "${TMPDIR:-/tmp}/confirm-action-postgres-create.XXXXXX")" ||
+  fail 'Could not create temporary Docker output file'
 create_status=0
-container="$(trap '' HUP INT TERM; docker container create --name "$name" \
+run_tracked_command docker container create --pull=never --name "$name" \
   --label "$owner_label=$root" --label "$invocation_label=$invocation_id" \
   --label "$mode_label=$command" --publish "127.0.0.1:$port:5432" \
   --env POSTGRES_USER=package_test --env POSTGRES_PASSWORD=package_test \
-  --env POSTGRES_DB=package_test postgres:16)" || create_status=$?
-launching_command=false
-if [ -n "$pending_signal" ]; then exit "$(signal_status "$pending_signal")"; fi
+  --env POSTGRES_DB=package_test postgres:16 >"$create_output" || create_status=$?
 if [ "$create_status" -ne 0 ]; then exit "$create_status"; fi
+container="$(cat "$create_output")"
+if ! rm -f "$create_output"; then fail "Could not remove temporary Docker create output $create_output"; fi
+create_output=''
+if [ -z "$container" ]; then fail 'Docker container create returned no container id'; fi
 docker container start "$container" >/dev/null
 
 ready=false
@@ -153,12 +192,7 @@ fi
 for variable in $(compgen -v PG); do unset "$variable"; done
 export DB_CLIENT=pg DB_HOST=127.0.0.1 DB_PORT="$port"
 export DB_USER=package_test DB_PASSWORD=package_test DB_DATABASE=package_test
-set -m
 pending_signal=''
-launching_command=true
-pnpm test "$@" &
-child=$!
-launching_command=false
-if [ -n "$pending_signal" ]; then exit "$(signal_status "$pending_signal")"; fi
-if wait "$child"; then result=0; else result=$?; fi
+result=0
+run_tracked_command pnpm test "$@" || result=$?
 exit "$result"
