@@ -34,4 +34,4 @@ Run `passwordConfirmations.prune()` periodically. It removes spent rows and rows
 
 ## Compatibility
 
-This baseline documents the released `0.12.2` package: Node.js 24+, AdonisJS 7, and Account Kit `0.17.3` with session authentication and session management. SQLite is the tested database. PostgreSQL compatibility is unverified. Access-token strategy is refused because it has no sign-in registry row.
+The released `0.12.2` baseline is Node.js 24+, AdonisJS 7, and Account Kit `0.17.3` with session authentication and session management; that release was verified on SQLite. The current branch exercises SQLite and PostgreSQL 16 with `pnpm test:pg` using Docker. Access-token strategy is refused because it has no sign-in registry row.
