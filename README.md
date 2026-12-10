@@ -61,7 +61,9 @@ connection's migration paths as a TypeScript file whose name ends in
 `_create_password_confirmations_table.ts` and sorts after the Account Kit sessions migration.
 Remove the stub's initial `exports` block and substitute the chosen table names and the
 `user_id` column declaration for the template expressions. Match the user ID type from the
-Account Kit migration. Rerun `configure` with the matching flags, then run `node ace migration:run`.
+Account Kit migration. PostgreSQL table names must fit in 63 bytes. The migration keeps Knex's
+conventional foreign-key and index names and shortens any PostgreSQL name that would be truncated.
+Rerun `configure` with the matching flags, then run `node ace migration:run`.
 
 <a id="usage"></a>
 

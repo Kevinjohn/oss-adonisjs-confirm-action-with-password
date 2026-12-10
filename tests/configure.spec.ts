@@ -72,18 +72,15 @@ test.group('configure', () => {
     assert.include(migration, `table.integer('user_id').unsigned().notNullable()`)
     assert.include(
       migration,
-      `table.foreign('account_session_id', 'pc_account_session_id_fk').references('id').inTable('account_sessions').onDelete('CASCADE')`
+      `table.foreign('account_session_id', shortenedName('account_session_id', 'foreign')).references('id').inTable('account_sessions').onDelete('CASCADE')`
     )
     assert.include(migration, `protected tableName = 'password_confirmations'`)
-    assert.include(migration, `table.index(['user_id'], 'password_confirmations_user_id_idx')`)
+    assert.include(migration, `table.index(['user_id'], shortenedName('user_id', 'index'))`)
     assert.include(
       migration,
-      `table.index(['account_session_id'], 'password_confirmations_account_session_id_idx')`
+      `table.index(['account_session_id'], shortenedName('account_session_id', 'index'))`
     )
-    assert.include(
-      migration,
-      `table.index(['consumed_at'], 'password_confirmations_consumed_at_idx')`
-    )
+    assert.include(migration, `table.index(['consumed_at'], shortenedName('consumed_at', 'index'))`)
     const generatedConfig = await fs.contents('config/password_confirmations.ts')
     assert.include(generatedConfig, `window: '5m'`)
     assert.include(generatedConfig, `authorization: 'required'`)
@@ -207,6 +204,16 @@ test.group('configure', () => {
         )
         assert.isTrue(await fixture.db.connection().schema.hasTable(table))
         assert.isTrue(await fixture.db.connection().schema.hasTable(secondTable))
+        if (testDatabaseClient === 'better-sqlite3') {
+          const indexes = (await fixture.db.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN (?, ?)",
+            [table, secondTable]
+          )) as { name: string }[]
+          assert.includeMembers(
+            indexes.map(({ name }) => name),
+            [`${table}_user_id_index`, `${secondTable}_account_session_id_index`]
+          )
+        }
         const down = new MigrationRunner(fixture.db, fixture.app, {
           direction: 'down',
           dryRun: false,
@@ -460,7 +467,7 @@ test.group('configure', () => {
           const constraints = await fixture.db
             .from('information_schema.referential_constraints')
             .whereRaw('constraint_schema = current_schema()')
-            .where('constraint_name', 'pc_account_session_id_fk')
+            .where('constraint_name', 'password_confirmations_account_session_id_foreign')
             .firstOrFail()
           assert.equal(constraints.delete_rule, 'CASCADE')
         }

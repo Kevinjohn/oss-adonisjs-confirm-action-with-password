@@ -16,7 +16,7 @@ Run the Account Kit configure command first. This package's migration must sort 
 
 The configure hook adds `config/password_confirmations.ts`, registers `PasswordConfirmationsProvider`, and creates the confirmations migration. Edit the config to supply or register the required `authorize` policy before resolving the service, unless the app explicitly chooses `authorization: 'password-only'`.
 
-If the app uses multiple migration paths or a custom migration filename that prevents automatic placement, use the stub path printed by configure. Copy it as a TypeScript migration whose name ends in `_create_password_confirmations_table.ts`, sort it after the Account Kit sessions migration, and align its user ID type and table names with the host schema. Then rerun configure with matching flags and run migrations.
+If the app uses multiple migration paths or a custom migration filename that prevents automatic placement, use the stub path printed by configure. Copy it as a TypeScript migration whose name ends in `_create_password_confirmations_table.ts` and sort it after the Account Kit sessions migration. Remove the initial `exports` block and substitute the host table names and user ID declaration. PostgreSQL table names must fit in 63 bytes. The migration shortens PostgreSQL foreign-key and index names when necessary. Then rerun configure with matching flags and run migrations.
 
 ## Issue and spend a confirmation
 

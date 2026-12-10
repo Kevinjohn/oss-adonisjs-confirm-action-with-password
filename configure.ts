@@ -7,7 +7,6 @@
  * file that was distributed with this source code.
  */
 
-import { createHash } from 'node:crypto'
 import { lstat, readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname, relative, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -22,13 +21,6 @@ const userIdColumns: Record<string, string> = {
   integer: `table.integer('user_id').unsigned()`,
   string: `table.string('user_id', 254)`,
   uuid: `table.uuid('user_id')`,
-}
-
-function indexName(tableName: string, suffix: string) {
-  const fullName = `${tableName}_${suffix}`
-  if (fullName.length <= 63) return fullName
-  const hash = createHash('sha256').update(tableName).digest('hex').slice(0, 8)
-  return `${tableName.slice(0, 63 - suffix.length - hash.length - 2)}_${hash}_${suffix}`
 }
 
 /** A missing file is normal on a fresh install; all other inspection failures are actionable. */
@@ -257,12 +249,6 @@ export async function configure(command: Configure) {
         tableName,
         usersTable,
         userIdColumn: userIdColumns[userIdType],
-        indexNames: {
-          userId: indexName(tableName, 'user_id_idx'),
-          accountSessionId: indexName(tableName, 'account_session_id_idx'),
-          expiresAt: indexName(tableName, 'expires_at_idx'),
-          consumedAt: indexName(tableName, 'consumed_at_idx'),
-        },
         path: relative(command.app.migrationsPath(), placement.path),
       },
     })

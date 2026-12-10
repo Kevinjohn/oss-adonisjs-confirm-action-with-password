@@ -137,8 +137,8 @@ export class PasswordConfirmations {
       Buffer.byteLength(this.#config.table, 'utf8') > 63 &&
       this.#db.connection().dialect.name === 'postgres'
     ) {
-      throw new E_PASSWORD_CONFIRMATION_INVALID_REQUEST(
-        'table must be at most 63 bytes on PostgreSQL'
+      throw new RuntimeException(
+        'Invalid config/password_confirmations.ts: table must be at most 63 bytes on PostgreSQL'
       )
     }
     this.#authorize = authorize
@@ -540,12 +540,10 @@ export class PasswordConfirmations {
    * ```
    */
   async consume(context: KitContext, request: ConsumeRequest) {
-    const { operation, scope, intent } = request
+    const { operation, scope, intent, confirmationId } = request
     this.#assertPostgresText(operation, 'operation')
     this.#assertPostgresText(scope, 'scope')
-    this.#assertPostgresText(request.confirmationId, 'confirmationId')
     const binding = buildConfirmationBinding({ operation, scope, intent })
-    const confirmationId = request.confirmationId
     await this.#consume(context, binding, confirmationId)
   }
 
@@ -556,7 +554,11 @@ export class PasswordConfirmations {
   ) {
     const signInId = this.#requireSignInId(context)
     await this.#assertConfirmationAllowed(context, binding.request)
-    if (typeof confirmationId !== 'string' || confirmationId === '') {
+    if (
+      typeof confirmationId !== 'string' ||
+      confirmationId === '' ||
+      (confirmationId.includes('\0') && context.trx.dialect.name === 'postgres')
+    ) {
       throw new E_PASSWORD_CONFIRMATION_REQUIRED()
     }
     const now = this.#readNow()
@@ -613,12 +615,10 @@ export class PasswordConfirmations {
     run: (context: KitContext, request: Readonly<ConfirmationRequest>) => Promise<T>
   ): Promise<T> {
     const current = snapshotCurrentAccount(input)
-    const { operation, scope, intent } = request
+    const { operation, scope, intent, confirmationId } = request
     this.#assertPostgresText(operation, 'operation')
     this.#assertPostgresText(scope, 'scope')
-    this.#assertPostgresText(request.confirmationId, 'confirmationId')
     const binding = buildConfirmationBinding({ operation, scope, intent })
-    const confirmationId = request.confirmationId
     return this.#accountKit.authentication.withCurrent(current, async (context) => {
       await this.#consume(context, binding, confirmationId)
       return run(context, binding.request)
@@ -655,10 +655,9 @@ export class PasswordConfirmations {
     return deleted.reduce((sum, result) => sum + extractAffectedRowCount(result), 0)
   }
 
-  #assertPostgresText(value: unknown, field: string) {
+  #assertPostgresText(value: unknown, field: 'operation' | 'scope') {
     if (typeof value === 'string' && value.includes('\0')) {
       if (this.#db.connection().dialect.name !== 'postgres') return
-      if (field === 'confirmationId') throw new E_PASSWORD_CONFIRMATION_REQUIRED()
       throw new E_PASSWORD_CONFIRMATION_INVALID_REQUEST(`${field} cannot contain a NUL character`)
     }
   }

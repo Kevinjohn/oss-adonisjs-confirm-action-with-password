@@ -46,6 +46,19 @@ Run the repository scripts, not the bare tools. They carry the flags used by CI.
 | `pnpm build`         | Runs `pnpm lint`, compiles to `build/`, emits types and copies stubs |
 | `pnpm release`       | Runs the full release verification checks                            |
 
+Run `pnpm test:pg` with Docker to start a loopback-only PostgreSQL 16 container, run the
+coverage suite, and remove the container and its volume on exit. Arguments are forwarded to
+the test runner and coverage thresholds still apply. For concurrent runs, set both `DB_PORT`
+and `PG_CONTAINER_NAME` to distinct values, for example
+`DB_PORT=55435 PG_CONTAINER_NAME=confirm-action-password-pg16-2 pnpm test:pg`.
+
+For repeated runs, use `pnpm pg:start`, then `DB_CLIENT=pg DB_PORT=55434 pnpm quick:test`,
+and finish with `pnpm pg:stop`. When connecting to an existing PostgreSQL test
+database, set `DB_CLIENT=pg`, `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and
+`DB_DATABASE`. The test role needs permission to create schemas. `pnpm check:changed` skips
+PostgreSQL-only specs unless `DB_CLIENT=pg` is set with a reachable database. SQLite remains the
+default.
+
 ## Documentation
 
 Use Node.js 24 and run `pnpm install --frozen-lockfile` before using the documentation scripts.
@@ -60,19 +73,6 @@ Use Node.js 24 and run `pnpm install --frozen-lockfile` before using the documen
 The preview and build generate their own API input. Keep generated output out of source control.
 `pnpm check:changed` selects both `docs:check` and `docs:build` when Markdown, site configuration,
 or other documentation inputs change. With `--static`, it still checks Markdown and skips the site build.
-
-Run `pnpm test:pg` with Docker to start a loopback-only PostgreSQL 16 container, run the
-coverage suite, and remove the container and its volume on exit. Arguments are forwarded to
-the test runner and coverage thresholds still apply. For concurrent runs, set both `DB_PORT`
-and `PG_CONTAINER_NAME` to distinct values, for example
-`DB_PORT=55435 PG_CONTAINER_NAME=confirm-action-password-pg16-2 pnpm test:pg`.
-
-For repeated runs, use `pnpm pg:start`, then `DB_CLIENT=pg DB_PORT=55434 pnpm quick:test`,
-and finish with `pnpm pg:stop`. When connecting to an existing PostgreSQL test
-database, set `DB_CLIENT=pg`, `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and
-`DB_DATABASE`. The test role needs permission to create schemas. `pnpm check:changed` skips
-PostgreSQL-only specs unless `DB_CLIENT=pg` is set with a reachable database. SQLite remains the
-default.
 
 ## Code layout
 

@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { readdir, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
+import { RuntimeException } from '@adonisjs/core/exceptions'
 import { MigrationRunner } from '@adonisjs/lucid/migration'
 import { test } from '@japa/runner'
 import { bootFixture, readCallResult, testDatabaseClient } from './helpers.ts'
@@ -87,13 +88,13 @@ async function waitForBlockedDeletes(
     await delay(20)
   }
   const { rows: activeRows } = await db.rawQuery(
-    `SELECT pid, query, pg_blocking_pids(pid) AS blockers
-     FROM pg_stat_activity
-     WHERE datname = current_database() AND state = 'active'
-       AND query ILIKE '%password_confirmations%'
-       AND (pid = ? OR ? = ANY(pg_blocking_pids(pid)) OR EXISTS (
+    `SELECT active.pid, active.query, pg_blocking_pids(active.pid) AS blockers
+     FROM pg_stat_activity AS active
+     WHERE active.datname = current_database() AND active.state = 'active'
+       AND active.query ILIKE '%password_confirmations%'
+       AND (active.pid = ? OR ? = ANY(pg_blocking_pids(active.pid)) OR EXISTS (
          SELECT 1 FROM pg_stat_activity AS blocker
-         WHERE blocker.pid = ANY(pg_blocking_pids(pid))
+         WHERE blocker.pid = ANY(pg_blocking_pids(active.pid))
            AND ? = ANY(pg_blocking_pids(blocker.pid))
        ))`,
     [lockPid, lockPid, lockPid]
@@ -165,10 +166,10 @@ test('PostgreSQL migrates the confirmation table and enforces its session cascad
   )
   const indexes = indexRows as Array<{ indexname: string; key_column: string }>
   const expectedIndexes = {
-    password_confirmations_user_id_idx: ['user_id'],
-    password_confirmations_account_session_id_idx: ['account_session_id'],
-    password_confirmations_expires_at_idx: ['expires_at'],
-    password_confirmations_consumed_at_idx: ['consumed_at'],
+    password_confirmations_user_id_index: ['user_id'],
+    password_confirmations_account_session_id_index: ['account_session_id'],
+    password_confirmations_expires_at_index: ['expires_at'],
+    password_confirmations_consumed_at_index: ['consumed_at'],
   }
   for (const [indexname, keyColumns] of Object.entries(expectedIndexes)) {
     assert.deepEqual(
@@ -339,7 +340,7 @@ test('PostgreSQL commits exactly one of two overlapping protected spends', async
   .skip(testDatabaseClient !== 'pg')
   .timeout(30_000)
 
-test('PostgreSQL issuance and prune can contend for an expired confirmation', async ({
+test('PostgreSQL issuance and prune can contend for multiple expired confirmations', async ({
   assert,
   cleanup,
 }) => {
@@ -351,8 +352,10 @@ test('PostgreSQL issuance and prune can contend for an expired confirmation', as
   const input = await fixture.login(email, password)
   const service = fixture.makePasswordConfirmations()
   const command = { ...request, password }
-  const expired = await service.confirmPassword(input, command)
-  clock.now = expired.expiresAt
+  const firstExpired = await service.confirmPassword(input, command)
+  const secondExpired = await service.confirmPassword(input, { ...command, scope: 'company-2' })
+  const expiredIds = [firstExpired.confirmationId, secondExpired.confirmationId]
+  clock.now = Math.max(firstExpired.expiresAt, secondExpired.expiresAt)
 
   const lock = await db.transaction()
   let prune: ReturnType<typeof service.prune> | undefined
@@ -363,11 +366,8 @@ test('PostgreSQL issuance and prune can contend for an expired confirmation', as
     const { rows: lockRows } = await lock.rawQuery('SELECT pg_backend_pid() AS pid')
     const lockPid = Number(lockRows[0].pid)
     assert.isAbove(lockPid, 0)
-    await lock
-      .from('password_confirmations')
-      .where('id', expired.confirmationId)
-      .forUpdate()
-      .firstOrFail()
+    const locked = await lock.from('password_confirmations').whereIn('id', expiredIds).forUpdate()
+    assert.lengthOf(locked, expiredIds.length)
     prune = service.prune()
     void prune.catch((error) => {
       operationError = error
@@ -390,7 +390,7 @@ test('PostgreSQL issuance and prune can contend for an expired confirmation', as
 
   const removed = await prune
   const fresh = await issue
-  assert.include([0, 1], removed)
+  assert.include([0, 1, 2], removed)
   if (!fresh) throw new Error('Issuance did not return a confirmation.')
   assert.isString(fresh.confirmationId)
   assert.deepEqual(await db.from('password_confirmations').select('id'), [
@@ -446,7 +446,8 @@ test('PostgreSQL rejects NUL request text before verification or SQL binding', a
         ...dependencies,
         config: defineConfig({ table: 'c'.repeat(64), authorization: 'password-only' }),
       }),
-    /at most 63 bytes on PostgreSQL/
+    RuntimeException,
+    /^Invalid config\/password_confirmations\.ts: table must be at most 63 bytes on PostgreSQL$/
   )
   assert.equal(
     await readCallResult(
@@ -454,6 +455,23 @@ test('PostgreSQL rejects NUL request text before verification or SQL binding', a
     ),
     'E_PASSWORD_CONFIRMATION_REQUIRED'
   )
+
+  for (const spend of [
+    (payload: typeof request & { confirmationId: string }) =>
+      service.withConfirmation(input, payload, async () => {}),
+    (payload: typeof request & { confirmationId: string }) =>
+      fixture.kit.authentication.withCurrent(input, (context) => service.consume(context, payload)),
+  ]) {
+    const issued = await service.confirmPassword(input, { ...request, password })
+    let reads = 0
+    await spend({
+      ...request,
+      get confirmationId() {
+        return ++reads === 1 ? issued.confirmationId : 'invalid\0id'
+      },
+    })
+    assert.equal(reads, 1, 'Validation and SQL must use the same snapshotted confirmation ID')
+  }
 })
   .skip(testDatabaseClient !== 'pg')
   .timeout(30_000)
@@ -464,8 +482,6 @@ test('PostgreSQL contention diagnostics omit unrelated session SQL', async ({
 }) => {
   const fixture = await bootFixture()
   cleanup(() => fixture.close())
-  const { rows } = await fixture.db.rawQuery('SELECT pg_backend_pid() AS pid')
-  const lockPid = Number(rows[0].pid)
   const unrelated = new pg.Client({
     host: process.env.DB_HOST ?? '127.0.0.1',
     port: Number(process.env.DB_PORT ?? 5432),
@@ -474,19 +490,55 @@ test('PostgreSQL contention diagnostics omit unrelated session SQL', async ({
     database: process.env.DB_DATABASE ?? 'package_test',
   })
   await unrelated.connect()
-  const query = unrelated
-    .query('SELECT pg_sleep(0.5) /* password_confirmations private-session-literal */', [])
-    .catch((error: unknown) => error)
   try {
-    await delay(20)
-    const error = await waitForBlockedDeletes(fixture.db, lockPid, () => {}, 100).then(
-      () => undefined,
-      (reason: unknown) => reason
-    )
-    assert.instanceOf(error, Error)
-    assert.notInclude((error as Error).message, 'private-session-literal')
+    const identity = await unrelated.query('SELECT pg_backend_pid() AS pid', [])
+    const unrelatedRow = identity.rows[0] as { pid: number }
+    const unrelatedPid = unrelatedRow.pid
+    let query: Promise<{ error?: unknown }> | undefined
+    await fixture.db.transaction(async (barrier) => {
+      const { rows: owners } = await fixture.db.rawQuery('SELECT pg_backend_pid() AS pid')
+      const lockPid = Number(owners[0].pid)
+      await barrier.rawQuery('SELECT pg_advisory_xact_lock(817462, ?::integer)', [unrelatedPid])
+      query = unrelated
+        .query(
+          'SELECT pg_advisory_xact_lock(817462, $1::integer) /* password_confirmations private-session-literal */',
+          [unrelatedPid]
+        )
+        .then(
+          () => ({}),
+          (error: unknown) => ({ error })
+        )
+
+      const deadline = Date.now() + 5000
+      let relatedToBarrier = false
+      while (Date.now() < deadline) {
+        const { rows: states } = await fixture.db.rawQuery(
+          `SELECT state = 'active' AND cardinality(pg_blocking_pids(pid)) > 0 AS ready
+           FROM pg_stat_activity WHERE pid = ?`,
+          [unrelatedPid]
+        )
+        if (states[0]?.ready === true) {
+          relatedToBarrier = true
+          break
+        }
+        await delay(20)
+      }
+      assert.isTrue(relatedToBarrier, 'The unrelated session must reach its advisory lock')
+
+      const error = await waitForBlockedDeletes(fixture.db, lockPid, () => {}, 100).then(
+        () => assert.fail('Expected the confirmation blocker wait to expire'),
+        (reason: unknown) => reason
+      )
+      if (!(error instanceof Error)) throw error
+      assert.include(
+        error.message,
+        `Timed out waiting for PostgreSQL delete blockers related to backend ${lockPid}`
+      )
+      assert.notInclude(error.message, 'private-session-literal')
+    })
+    const completion = await query
+    assert.deepEqual(completion, {}, 'The unrelated query must complete after its barrier releases')
   } finally {
-    await query
     await unrelated.end()
   }
 })

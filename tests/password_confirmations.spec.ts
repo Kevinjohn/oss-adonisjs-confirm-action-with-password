@@ -364,7 +364,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.3', (group) => {
           // Knex emitted PostgreSQL's native placeholders. rawQuery expects Knex placeholders.
           const plan = await trx.rawQuery(`EXPLAIN ${sql.replace(/\$\d+/g, '?')}`, [...bindings])
           const steps = plan.rows.map((step: { 'QUERY PLAN': string }) => step['QUERY PLAN'])
-          assert.match(steps.join('\n'), /password_confirmations_(?:consumed|expires)_at_idx/)
+          assert.match(steps.join('\n'), /password_confirmations_(?:consumed|expires)_at_index/)
         })
       } else {
         const plan = await fixture.db.rawQuery(`EXPLAIN QUERY PLAN ${sql}`, [...bindings])
