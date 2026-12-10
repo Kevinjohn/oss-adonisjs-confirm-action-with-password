@@ -210,22 +210,38 @@ function collectLinks(markdown: Markdown): { target: string; line: number }[] {
   return output
 }
 
+type WorkingTreeFileOptions = {
+  includeUntracked?: boolean
+  pathspec?: string[]
+}
+
+/** List indexed files still present in the working tree and optionally new, non-ignored files. */
+export function listWorkingTreeFiles(
+  root: string,
+  { includeUntracked = false, pathspec = [] }: WorkingTreeFileOptions = {}
+): string[] {
+  const gitPaths = (args: string[]) =>
+    execFileSync('git', [...args, '-z', '--', ...pathspec], { cwd: root, encoding: 'utf8' })
+      .split('\0')
+      .filter(Boolean)
+  const deleted = new Set(
+    gitPaths(['diff-files', '--name-only', '--diff-filter=D', '--no-renames'])
+  )
+  const indexed = gitPaths([
+    'ls-files',
+    '--cached',
+    ...(includeUntracked ? ['--others', '--exclude-standard'] : []),
+  ])
+  return [...new Set(indexed.filter((path) => !deleted.has(path)))].sort()
+}
+
 /** Check local links, GitHub-style ATX heading anchors, and marked source-region examples. */
 export async function checkDocumentation(root: string, files?: string[]): Promise<Diagnostic[]> {
   const selected =
     files ??
-    [
-      ...new Set(
-        execFileSync(
-          'git',
-          ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '*.md'],
-          { cwd: root, encoding: 'utf8' }
-        )
-          .split('\0')
-          // Historical entries keep links to the documentation layout that existed when written.
-          .filter((file) => Boolean(file) && file !== 'CHANGELOG.md')
-      ),
-    ].sort()
+    listWorkingTreeFiles(root, { includeUntracked: true, pathspec: ['*.md'] })
+      // Historical entries keep links to the documentation layout that existed when written.
+      .filter((file) => file !== 'CHANGELOG.md')
   const diagnostics: Diagnostic[] = []
   const cache = new Map<string, Promise<string>>()
   let canonicalRoot: string
