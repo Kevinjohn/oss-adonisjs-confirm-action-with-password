@@ -26,6 +26,7 @@ type FixtureOptions = {
   command?: 'normal' | 'hang' | 'missing'
   hook?: 'record-term' | 'fail-reap'
   postgresOnly?: boolean
+  mixedDatabaseSpecs?: boolean
 }
 
 type Fixture = {
@@ -67,9 +68,12 @@ async function makeCheckProcessFixture(options: FixtureOptions = {}): Promise<Fi
   runGit(['add', '.'])
   runGit(['commit', '-qm', 'fixture baseline'])
   const base = execFileSync(git, ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
-  if (options.postgresOnly) {
+  if (options.postgresOnly || options.mixedDatabaseSpecs) {
     await mkdir(path.join(root, 'tests'), { recursive: true })
     await writeFile(path.join(root, 'tests/postgres.spec.ts'), 'export {}\n')
+    if (options.mixedDatabaseSpecs) {
+      await writeFile(path.join(root, 'tests/password_confirmations.spec.ts'), 'export {}\n')
+    }
   } else {
     await writeFile(path.join(root, 'src-trigger.ts'), 'export const changed = true\n')
     runGit(['add', 'src-trigger.ts'])
@@ -80,7 +84,7 @@ async function makeCheckProcessFixture(options: FixtureOptions = {}): Promise<Fi
   const termSent = path.join(directory, 'term-sent')
   await writeFile(log, '')
 
-  if (!options.postgresOnly) {
+  if (!options.postgresOnly && !options.mixedDatabaseSpecs) {
     await writeFile(
       path.join(root, 'worker.js'),
       `import { rename, writeFile } from 'node:fs/promises'\nprocess.on('SIGTERM', () => {})\nawait writeFile(${JSON.stringify(ready + '.tmp')}, String(process.pid))\nawait rename(${JSON.stringify(ready + '.tmp')}, ${JSON.stringify(ready)})\nsetInterval(() => {}, 1000)\n`
@@ -175,6 +179,26 @@ test('a changed PostgreSQL-only spec reports the manual requirement or runs with
     await readFile(fixture.log, 'utf8'),
     /quick:test --files=tests\/postgres\.spec\.ts DB_CLIENT=pg/
   )
+}).timeout(30_000)
+
+test('mixed database specs receive explicit SQLite and PostgreSQL clients', async ({
+  cleanup,
+  assert: japaAssert,
+}) => {
+  const fixture = await makeCheckProcessFixture({ mixedDatabaseSpecs: true })
+  cleanup(() => rm(fixture.directory, { recursive: true, force: true }))
+  fixture.environment.DB_CLIENT = 'pg'
+
+  const child = launch(fixture, cleanup, false)
+  const output = await captureChildOutput(child)
+  const result = await collectExit(child, output)
+  japaAssert.equal(result.code, 0, result.text)
+  const log = await readFile(fixture.log, 'utf8')
+  japaAssert.match(
+    log,
+    /quick:test --files=tests\/password_confirmations\.spec\.ts DB_CLIENT=better-sqlite3/
+  )
+  japaAssert.match(log, /quick:test --files=tests\/postgres\.spec\.ts DB_CLIENT=pg/)
 }).timeout(30_000)
 
 /**

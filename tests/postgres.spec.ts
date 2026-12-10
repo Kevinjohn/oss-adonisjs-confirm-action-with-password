@@ -37,36 +37,47 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
 
 async function waitForBlockedDeletes(
   db: Awaited<ReturnType<typeof bootFixture>>['db'],
-  lockPid: number
+  lockPid: number,
+  checkOperationErrors: () => void
 ) {
   const deadline = Date.now() + 3_000
   let blocked: { pruning: boolean; issuing: boolean } | undefined
   while (Date.now() < deadline) {
+    checkOperationErrors()
     const { rows } = await db.rawQuery(
-      `WITH pruning AS (
-        SELECT pid FROM pg_stat_activity
+      `WITH deletes AS (
+        SELECT pid,
+               query LIKE '%"account_session_id"%' AS issuing,
+               query LIKE '%"expires_at" <=%' AND query NOT LIKE '%"account_session_id"%' AS pruning,
+               pg_blocking_pids(pid) AS blockers
+        FROM pg_stat_activity
         WHERE datname = current_database()
           AND query LIKE 'delete from "password_confirmations"%'
-          AND query LIKE '%"expires_at" <=%'
-          AND query NOT LIKE '%"account_session_id"%'
-          AND ? = ANY(pg_blocking_pids(pid))
       )
       SELECT
-        EXISTS (SELECT 1 FROM pruning) AS pruning,
         EXISTS (
-          SELECT 1 FROM pg_stat_activity
-          WHERE datname = current_database()
-          AND query LIKE 'delete from "password_confirmations"%'
-          AND query LIKE '%"account_session_id"%'
-          AND (
-            ? = ANY(pg_blocking_pids(pid))
+          SELECT 1 FROM deletes AS target
+          WHERE target.pruning AND (
+            ? = ANY(target.blockers)
             OR EXISTS (
-              SELECT 1 FROM pruning
-              WHERE pid = ANY(pg_blocking_pids(pg_stat_activity.pid))
+              SELECT 1 FROM deletes AS blocker
+              WHERE blocker.pid = ANY(target.blockers)
+                AND ? = ANY(blocker.blockers)
+            )
+          )
+        ) AS pruning,
+        EXISTS (
+          SELECT 1 FROM deletes AS target
+          WHERE target.issuing AND (
+            ? = ANY(target.blockers)
+            OR EXISTS (
+              SELECT 1 FROM deletes AS blocker
+              WHERE blocker.pid = ANY(target.blockers)
+                AND ? = ANY(blocker.blockers)
             )
           )
         ) AS issuing`,
-      [lockPid, lockPid]
+      [lockPid, lockPid, lockPid, lockPid]
     )
     blocked = { pruning: rows[0].pruning === true, issuing: rows[0].issuing === true }
     if (blocked.pruning && blocked.issuing) return blocked
@@ -182,8 +193,9 @@ test('fixture acquisition removes its PostgreSQL schema and temporary app root a
   assert,
 }) => {
   let root = ''
-  await assert.rejects(() =>
-    bootFixture({
+  let migrationError: unknown
+  try {
+    await bootFixture({
       prepareMigrations: async (appRoot) => {
         root = appRoot
         await writeFile(
@@ -195,7 +207,22 @@ export default class extends BaseSchema {
         )
       },
     })
-  )
+  } catch (error) {
+    migrationError = error
+  }
+  const migrationErrors: unknown[] = [migrationError]
+  const migrationMessages: string[] = []
+  while (migrationErrors.length) {
+    const error = migrationErrors.pop()
+    if (error instanceof Error) {
+      migrationMessages.push(error.message)
+      if (error.cause) migrationErrors.push(error.cause)
+      if (error instanceof AggregateError) migrationErrors.push(...error.errors)
+    } else if (error !== undefined) {
+      migrationMessages.push(String(error))
+    }
+  }
+  assert.include(migrationMessages.join('\n'), 'injected fixture migration failure')
   assert.isNotEmpty(root)
   const schema = 'test_' + createHash('sha256').update(root).digest('hex').slice(0, 32)
   const client = new pg.Client({
@@ -319,20 +346,32 @@ test('PostgreSQL issuance and prune can contend for an expired confirmation', as
   clock.now = expired.expiresAt
 
   const lock = await db.transaction()
-  const { rows: lockRows } = await lock.rawQuery('SELECT pg_backend_pid() AS pid')
-  const lockPid = Number(lockRows[0].pid)
-  assert.isAbove(lockPid, 0)
   let prune: ReturnType<typeof service.prune> | undefined
   let issue: ReturnType<typeof service.confirmPassword> | undefined
+  let operationError: unknown
+  let hasOperationError = false
   try {
+    const { rows: lockRows } = await lock.rawQuery('SELECT pg_backend_pid() AS pid')
+    const lockPid = Number(lockRows[0].pid)
+    assert.isAbove(lockPid, 0)
     await lock
       .from('password_confirmations')
       .where('id', expired.confirmationId)
       .forUpdate()
       .firstOrFail()
     prune = service.prune()
+    void prune.catch((error) => {
+      operationError = error
+      hasOperationError = true
+    })
     issue = service.confirmPassword(input, command)
-    const blocked = await waitForBlockedDeletes(db, lockPid)
+    void issue.catch((error) => {
+      operationError = error
+      hasOperationError = true
+    })
+    const blocked = await waitForBlockedDeletes(db, lockPid, () => {
+      if (hasOperationError) throw operationError
+    })
     assert.deepEqual(blocked, { pruning: true, issuing: true })
     await lock.commit()
   } finally {

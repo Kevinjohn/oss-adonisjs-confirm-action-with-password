@@ -19,6 +19,9 @@ type Fixture = {
   testStarted: string
   testTerminated: string
   childPid: string
+  groupProbe: string
+  groupReprobe: string
+  groupSignal: string
   env: NodeJS.ProcessEnv
   child?: ChildProcess
   childClosed: boolean
@@ -33,6 +36,7 @@ async function makeFixture(
     invalidPort?: boolean
     signalDuringTestLaunch?: boolean
     lingeringDescendant?: boolean
+    retireProcessGroup?: boolean
   } = {}
 ): Promise<Fixture> {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'confirm-action-pg-script-'))
@@ -48,23 +52,30 @@ async function makeFixture(
     testStarted: path.join(directory, 'test-started'),
     testTerminated: path.join(directory, 'test-terminated'),
     childPid: path.join(directory, 'descendant.pid'),
+    groupProbe: path.join(directory, 'group-probe-seen'),
+    groupReprobe: path.join(directory, 'group-reprobed'),
+    groupSignal: path.join(directory, 'group-signaled'),
     env: {},
     childClosed: false,
   }
   registerCleanup(async () => {
     await writeFile(fixture.releaseCreate, '')
+    await writeFile(fixture.testTerminated, '')
     const child = fixture.child
     if (child?.pid) {
       const closed = fixture.childClosed
         ? Promise.resolve()
         : new Promise<void>((resolve) => child.once('close', () => resolve()))
-      try {
-        process.kill(-child.pid, 0)
-        process.kill(-child.pid, 'SIGKILL')
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+      if (!fixture.childClosed) {
+        child.kill('SIGTERM')
+        await closed
       }
-      await closed
+      const pidContents = await readFile(fixture.childPid, 'utf8').catch(() => '')
+      const pid = Number(pidContents.trim())
+      const alive = Number.isSafeInteger(pid) && pid > 1 ? await isAlive(pid) : false
+      if (alive) {
+        process.kill(pid, 'SIGKILL')
+      }
     }
     child?.stdout?.destroy()
     child?.stderr?.destroy()
@@ -144,11 +155,31 @@ async function makeFixture(
     MOCK_TEST_STARTED: fixture.testStarted,
     MOCK_TEST_TERMINATED: fixture.testTerminated,
     MOCK_CHILD_PID: fixture.childPid,
+    MOCK_GROUP_PROBE: fixture.groupProbe,
+    MOCK_GROUP_REPROBE: fixture.groupReprobe,
+    MOCK_GROUP_SIGNAL: fixture.groupSignal,
     MOCK_WAIT_FOR_CREATE: options.waitForCreate ? '1' : '0',
     MOCK_FAIL_CREATE: options.failCreate ? '1' : '0',
     MOCK_FOREIGN_NAME: options.foreignName ? '1' : '0',
     MOCK_SIGNAL_DURING_TEST_LAUNCH: options.signalDuringTestLaunch ? '1' : '0',
     MOCK_LINGERING_DESCENDANT: options.lingeringDescendant ? '1' : '0',
+  }
+  if (options.retireProcessGroup) {
+    const bashEnv = path.join(directory, 'bash-env')
+    await writeFile(
+      bashEnv,
+      `kill() {
+  if [[ "$1" == -0 && "$2" == -- && "$3" == -* ]]; then
+    if [[ ! -e "$MOCK_GROUP_PROBE" ]]; then touch "$MOCK_GROUP_PROBE"; return 1; fi
+    touch "$MOCK_GROUP_REPROBE"
+    return 0
+  fi
+  if [[ "$2" == -- && "$3" == -* ]]; then touch "$MOCK_GROUP_SIGNAL"; return 0; fi
+  builtin kill "$@"
+}
+`
+    )
+    fixture.env.BASH_ENV = bashEnv
   }
   return fixture
 }
@@ -270,4 +301,15 @@ test('reaps test descendants when the test leader exits first', async ({ cleanup
   const pidText = await readFile(fixture.childPid, 'utf8')
   const pid = Number(pidText.trim())
   assert.isFalse(await isAlive(pid))
+}).timeout(10_000)
+
+test('does not probe or signal a process group again after observing it absent', async ({
+  cleanup,
+  assert,
+}) => {
+  const fixture = await makeFixture(cleanup, { retireProcessGroup: true })
+  const result = await run(fixture)
+  assert.equal(result.code, 0, result.text)
+  await assert.rejects(() => readFile(fixture.groupReprobe), /ENOENT/)
+  await assert.rejects(() => readFile(fixture.groupSignal), /ENOENT/)
 }).timeout(10_000)

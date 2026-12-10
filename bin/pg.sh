@@ -72,21 +72,30 @@ cleanup() {
   trap - EXIT
   trap '' HUP INT TERM
   if [ -n "$child" ]; then
-    if kill -0 -- "-$child" 2>/dev/null; then
+    local group_present=true
+    if ! kill -0 -- "-$child" 2>/dev/null; then
+      group_present=false
+    else
       kill -TERM -- "-$child" 2>/dev/null || true
-    fi
-    for ((attempt = 0; attempt < 50; attempt++)); do
-      if ! kill -0 -- "-$child" 2>/dev/null; then break; fi
-      sleep 0.1
-    done
-    if kill -0 -- "-$child" 2>/dev/null; then
-      kill -KILL -- "-$child" 2>/dev/null || true
       for ((attempt = 0; attempt < 50; attempt++)); do
-        if ! kill -0 -- "-$child" 2>/dev/null; then break; fi
         sleep 0.1
+        if ! kill -0 -- "-$child" 2>/dev/null; then
+          group_present=false
+          break
+        fi
       done
+      if [ "$group_present" = true ]; then
+        kill -KILL -- "-$child" 2>/dev/null || true
+        for ((attempt = 0; attempt < 50; attempt++)); do
+          sleep 0.1
+          if ! kill -0 -- "-$child" 2>/dev/null; then
+            group_present=false
+            break
+          fi
+        done
+      fi
     fi
-    if kill -0 -- "-$child" 2>/dev/null; then
+    if [ "$group_present" = true ]; then
       echo "Cleanup failed for PostgreSQL test process group $child" >&2
       if [ "$result" -eq 0 ]; then result=1; fi
     fi

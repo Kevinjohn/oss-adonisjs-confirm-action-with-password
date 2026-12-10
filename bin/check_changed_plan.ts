@@ -109,7 +109,7 @@ export function planChangedChecks(
         : 'no files changed',
     'tests',
     ['pnpm', 'quick:test', ...sqliteSpecs.map((path) => `--files=${path}`)],
-    { countsTests: true, requiresTests: true }
+    { env: { DB_CLIENT: 'better-sqlite3' }, countsTests: true, requiresTests: true }
   )
   const postgresCheck = buildCheckStep(
     postgresSpecs.length > 0 && postgres && !staticOnly,
@@ -166,6 +166,7 @@ export function planChangedChecks(
             {
               label: 'tests',
               command: ['pnpm', 'quick:test'],
+              env: { DB_CLIENT: 'better-sqlite3' },
               countsTests: true,
               requiresTests: true,
             },

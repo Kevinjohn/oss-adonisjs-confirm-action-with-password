@@ -29,6 +29,7 @@ test('a changed spec runs on its own and requires executed tests', ({ assert }) 
   assert.deepEqual(Object.keys(listRunnableSteps(plan)), ['format', 'lint', 'typecheck', 'tests'])
   assert.deepInclude(tests, {
     command: ['pnpm', 'quick:test', '--files=tests/password_confirmations.spec.ts'],
+    env: { DB_CLIENT: 'better-sqlite3' },
     countsTests: true,
     requiresTests: true,
   })
@@ -67,6 +68,7 @@ test('mixed database specs run the SQLite and PostgreSQL cases separately', ({ a
   assert.deepInclude(plan, {
     label: 'tests',
     command: ['pnpm', 'quick:test', '--files=tests/password_confirmations.spec.ts'],
+    env: { DB_CLIENT: 'better-sqlite3' },
     countsTests: true,
     requiresTests: true,
   })
@@ -88,6 +90,7 @@ test('PostgreSQL specs remain separately selected when other changes require the
   assert.deepInclude(plan, {
     label: 'tests',
     command: ['pnpm', 'quick:test'],
+    env: { DB_CLIENT: 'better-sqlite3' },
     countsTests: true,
     requiresTests: true,
   })
