@@ -2,9 +2,11 @@
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-10
+
 - Add a documentation site and generated TypeScript API reference, with local Markdown checks and a documentation build in CI.
-- Test password confirmations on PostgreSQL 16 alongside SQLite, including migration rollback,
-  session cascades, and concurrent confirmation spending and pruning.
+- Verify password confirmations on PostgreSQL 16 alongside SQLite, including migration rollback,
+  session cascades, and concurrent confirmation spending and pruning (issue #125).
 
 ## 0.12.2 - 2026-12-09
 
