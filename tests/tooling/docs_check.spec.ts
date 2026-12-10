@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -49,7 +49,7 @@ test('the tracked source copy omits deleted paths and copies surviving assets', 
 
   const copied = await copyTrackedSource(source, root)
   assert.deepEqual(copied, ['asset.txt', 'kept.md'])
-  assert.isTrue((await stat(join(root, 'asset.txt'))).isFile())
+  assert.equal(await readFile(join(root, 'asset.txt'), 'utf8'), 'example asset')
   await assert.rejects(() => stat(join(root, 'removed.md')), /ENOENT/)
   assert.deepEqual(await checkDocumentation(root, ['kept.md']), [])
 })
