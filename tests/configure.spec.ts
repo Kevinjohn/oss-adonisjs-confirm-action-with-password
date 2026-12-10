@@ -7,6 +7,7 @@
  * file that was distributed with this source code.
  */
 
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile, rename, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
@@ -127,7 +128,8 @@ test.group('configure', () => {
     assert,
   }) => {
     const table = 'c'.repeat(62)
-    const secondTable = 'd'.repeat(testDatabaseClient === 'pg' ? 62 : 70)
+    const tableKey = createHash('sha256').update(table).digest('hex').slice(0, 16)
+    const secondTable = testDatabaseClient === 'pg' ? `pc_${tableKey}` : 'd'.repeat(70)
     let secondSource = ''
     const { root, ignitor } = await prepareConfiguredAppRoot()
     try {
