@@ -66,8 +66,4 @@ jobs:
       - if: matrix.database == 'better-sqlite3'
         run: pnpm build
       - if: matrix.database == 'better-sqlite3'
-        name: Check the packed package in isolated consumers
-        run: |
-          mkdir -p tmp/consumer-check
-          pnpm pack --pack-destination tmp/consumer-check
-          node bin/test_packed_consumer.mjs tmp/consumer-check/*.tgz
+        run: pnpm test:built-exports

@@ -1,7 +1,9 @@
 // This is copied into an isolated host and typechecked against the installed release candidate.
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { access, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ListLoader } from '@adonisjs/core/ace'
 import Configure from '@adonisjs/core/commands/configure'
@@ -41,7 +43,6 @@ for (const specifier of [
   `${name}/password_confirmations_provider`,
   `${name}/services/main`,
   '@adonisjs/core',
-  '@adonisjs/assembler',
   '@adonisjs/lucid',
   '@adonisjs/session',
   '@adonisjs/limiter',
@@ -159,9 +160,45 @@ const migration = migrationNames.find((file) =>
 assert.ok(kitMigration && migration && migration > kitMigration)
 const rc = await readFile(join(root, 'adonisrc.ts'), 'utf8')
 assert.match(rc, /adonisjs-confirm-action-with-password\/password_confirmations_provider/)
+for (const path of [
+  join(root, 'node_modules/@adonisjs/assembler'),
+  join(dirname(dirname(await realpath(join(root, 'node_modules', name)))), '@adonisjs/assembler'),
+]) {
+  await rm(path, { recursive: true, force: true })
+}
+assert.throws(
+  () => import.meta.resolve('@adonisjs/assembler'),
+  (error: NodeJS.ErrnoException) => error.code === 'ERR_MODULE_NOT_FOUND'
+)
+const installedPackage = await realpath(join(root, 'node_modules', name))
+assert.throws(
+  () => createRequire(join(installedPackage, 'package.json')).resolve('@adonisjs/assembler'),
+  (error: NodeJS.ErrnoException) => error.code === 'MODULE_NOT_FOUND'
+)
 const { default: generatedRc } = await import('./adonisrc.js')
 const { default: generatedConfig } = await import('./config/password_confirmations.js')
 const mail = captureNotifications()
+const database =
+  process.env.DB_CLIENT === 'pg'
+    ? {
+        client: 'pg',
+        connection: {
+          host: process.env.DB_HOST,
+          port: Number(process.env.DB_PORT),
+          user: process.env.DB_USER,
+          password: process.env.DB_PASSWORD,
+          database: process.env.DB_DATABASE,
+        },
+        ...(process.env.DB_SCHEMA ? { searchPath: [process.env.DB_SCHEMA] } : {}),
+        pool: { min: 0, max: 1 },
+        migrations: { paths: ['database/migrations'] },
+      }
+    : {
+        client: 'better-sqlite3',
+        connection: { filename: join(root, 'db.sqlite3') },
+        useNullAsDefault: true,
+        migrations: { paths: ['database/migrations'] },
+      }
 const app = new IgnitorFactory()
   .withCoreProviders()
   .withCoreConfig()
@@ -175,15 +212,8 @@ const app = new IgnitorFactory()
     },
     config: {
       database: {
-        connection: 'sqlite',
-        connections: {
-          sqlite: {
-            client: 'better-sqlite3',
-            connection: { filename: join(root, 'db.sqlite3') },
-            useNullAsDefault: true,
-            migrations: { paths: ['database/migrations'] },
-          },
-        },
+        connection: 'consumer',
+        connections: { consumer: database },
       },
       limiter: defineLimiterConfig({ default: 'memory', stores: { memory: stores.memory({}) } }),
       account_kit: defineKitConfig({
@@ -191,7 +221,7 @@ const app = new IgnitorFactory()
         enabled: ['sessionManagement'],
         urls: {},
         notify: mail.notify,
-        limiterSecret: 'a'.repeat(40),
+        limiterSecret: randomBytes(40).toString('base64url'),
         registration: { availability: 'closed' },
         authentication: { strategy: 'session', guard: 'web' },
         sessionManagement: {},
@@ -254,7 +284,7 @@ try {
   }
   const legacyDependencies: RootDependencies = dependencies
   assert.ok(new PasswordConfirmations(legacyDependencies) instanceof PasswordConfirmations)
-  const password = 'packed-host-test-password-71'
+  const password = randomBytes(32).toString('base64url')
   const email = 'packed-host@example.test'
   await db
     .table('users')

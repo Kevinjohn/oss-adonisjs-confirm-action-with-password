@@ -38,6 +38,8 @@
     "test:pg": "bash bin/pg.sh test",
     "pg:start": "bash bin/pg.sh start",
     "pg:stop": "bash bin/pg.sh stop",
+    "test:built-exports": "node --import=@poppinss/ts-exec --enable-source-maps bin/test_built_exports.ts",
+    "test:consumer": "node --import=@poppinss/ts-exec --enable-source-maps bin/test_consumer.ts",
     "check:changed": "node --import=@poppinss/ts-exec --enable-source-maps bin/check_changed.ts",
     "precompile": "pnpm lint",
     "compile": "tsdown && tsc --emitDeclarationOnly --declaration",
