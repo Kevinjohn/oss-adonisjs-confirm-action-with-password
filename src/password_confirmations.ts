@@ -18,6 +18,7 @@ import { buildConfirmationBinding } from './intent_hash.ts'
 import {
   E_PASSWORD_CONFIRMATION_DENIED,
   E_PASSWORD_CONFIRMATION_FORBIDDEN,
+  E_PASSWORD_CONFIRMATION_INVALID_REQUEST,
   E_PASSWORD_CONFIRMATION_REQUIRED,
   E_PASSWORD_CONFIRMATION_STALE,
   E_PASSWORD_CONFIRMATION_THROTTLED,
@@ -132,6 +133,14 @@ export class PasswordConfirmations {
     this.#accountKit = dependencies.kit
     this.#db = dependencies.db
     this.#config = dependencies.config
+    if (
+      Buffer.byteLength(this.#config.table, 'utf8') > 63 &&
+      this.#db.connection().dialect.name === 'postgres'
+    ) {
+      throw new RuntimeException(
+        'Invalid config/password_confirmations.ts: table must be at most 63 bytes on PostgreSQL'
+      )
+    }
     this.#authorize = authorize
     this.#verifyPassword = dependencies.config.verifyPassword ?? dependencies.verifyPassword
     this.#readNow = dependencies.now ?? Date.now
@@ -419,6 +428,8 @@ export class PasswordConfirmations {
     // place must not move stage two onto another sign-in than the one whose hash was checked.
     const current = snapshotCurrentAccount(input)
     const { operation, scope, intent } = request
+    this.#assertPostgresText(operation, 'operation')
+    this.#assertPostgresText(scope, 'scope')
     const binding = buildConfirmationBinding({ operation, scope, intent })
     const password = request.password
     const issuanceSnapshot = await this.#accountKit.authentication.withCurrent(
@@ -529,9 +540,10 @@ export class PasswordConfirmations {
    * ```
    */
   async consume(context: KitContext, request: ConsumeRequest) {
-    const { operation, scope, intent } = request
+    const { operation, scope, intent, confirmationId } = request
+    this.#assertPostgresText(operation, 'operation')
+    this.#assertPostgresText(scope, 'scope')
     const binding = buildConfirmationBinding({ operation, scope, intent })
-    const confirmationId = request.confirmationId
     await this.#consume(context, binding, confirmationId)
   }
 
@@ -542,7 +554,11 @@ export class PasswordConfirmations {
   ) {
     const signInId = this.#requireSignInId(context)
     await this.#assertConfirmationAllowed(context, binding.request)
-    if (typeof confirmationId !== 'string' || confirmationId === '') {
+    if (
+      typeof confirmationId !== 'string' ||
+      confirmationId === '' ||
+      (confirmationId.includes('\0') && context.trx.dialect.name === 'postgres')
+    ) {
       throw new E_PASSWORD_CONFIRMATION_REQUIRED()
     }
     const now = this.#readNow()
@@ -599,9 +615,10 @@ export class PasswordConfirmations {
     run: (context: KitContext, request: Readonly<ConfirmationRequest>) => Promise<T>
   ): Promise<T> {
     const current = snapshotCurrentAccount(input)
-    const { operation, scope, intent } = request
+    const { operation, scope, intent, confirmationId } = request
+    this.#assertPostgresText(operation, 'operation')
+    this.#assertPostgresText(scope, 'scope')
     const binding = buildConfirmationBinding({ operation, scope, intent })
-    const confirmationId = request.confirmationId
     return this.#accountKit.authentication.withCurrent(current, async (context) => {
       await this.#consume(context, binding, confirmationId)
       return run(context, binding.request)
@@ -611,7 +628,7 @@ export class PasswordConfirmations {
   /**
    * Deletes spent confirmations and rows past their stored deadline or current window.
    * Schedule it; returns the number of rows removed. It runs three unpaginated deletes one after
-   * another, each driven by the `consumed_at` or `expires_at` index and each committed on its own.
+   * another, each of which can use the `consumed_at` or `expires_at` index, and commits each on its own.
    *
    * @example
    * ```ts
@@ -622,7 +639,7 @@ export class PasswordConfirmations {
     const { table } = this.#config
     const now = this.#readNow()
     const cutoff = now - this.#config.windowMs
-    // One delete per arm of the prunable condition, each driven by an index. A single negated
+    // One delete per arm of the prunable condition, each index-eligible. A single negated
     // predicate scans the whole table. No shared transaction: holding the first delete's row locks
     // while the next runs could deadlock with issuance's per-sign-in cleanup, and a partial prune
     // leaves only rows the next run removes.
@@ -636,5 +653,12 @@ export class PasswordConfirmations {
         .delete(),
     ]
     return deleted.reduce((sum, result) => sum + extractAffectedRowCount(result), 0)
+  }
+
+  #assertPostgresText(value: unknown, field: 'operation' | 'scope') {
+    if (typeof value === 'string' && value.includes('\0')) {
+      if (this.#db.connection().dialect.name !== 'postgres') return
+      throw new E_PASSWORD_CONFIRMATION_INVALID_REQUEST(`${field} cannot contain a NUL character`)
+    }
   }
 }

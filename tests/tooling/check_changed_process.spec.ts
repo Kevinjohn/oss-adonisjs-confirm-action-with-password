@@ -1,29 +1,96 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  access,
+  chmod,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { spawn, type ChildProcess } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from '@japa/runner'
+import { registerCancellationCleanup } from '../helpers/cancellation.ts'
 import {
   collectExit,
   isAlive,
   captureChildOutput,
   waitForFile,
   waitForPid,
+  processGroup,
+  processIdentity,
 } from '../helpers/child_process.ts'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const runnerPath = path.join(repoRoot, 'bin/check_changed.ts')
 const plannerPath = path.join(repoRoot, 'bin/check_changed_plan.ts')
+const activeFixtures = new Set<string>()
+const activeChildren = new Set<{
+  child: ChildProcess
+  identity: Promise<string | undefined>
+  closed: Promise<void>
+}>()
+let suiteCancellationStarted = false
+registerCancellationCleanup(async () => {
+  if (suiteCancellationStarted) return
+  suiteCancellationStarted = true
+  const ownedChildren = [...activeChildren]
+  for (const owned of ownedChildren) {
+    const pid = owned.child.pid
+    if (!pid) continue
+    const expected = await owned.identity
+    if (
+      expected
+        ? (await processIdentity(pid)) !== expected
+        : owned.child.exitCode !== null || owned.child.signalCode !== null
+    ) {
+      continue
+    }
+    try {
+      process.kill(-pid, 'SIGTERM')
+    } catch {
+      try {
+        owned.child.kill('SIGTERM')
+      } catch {}
+    }
+  }
+  await Promise.all(
+    ownedChildren.map((owned) =>
+      Promise.race([owned.closed, new Promise<void>((resolve) => setTimeout(resolve, 15_000))])
+    )
+  )
+  for (const owned of ownedChildren) {
+    const pid = owned.child.pid
+    if (!pid || owned.child.exitCode !== null || owned.child.signalCode !== null) continue
+    const expected = await owned.identity
+    if (expected && (await processIdentity(pid)) !== expected) continue
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      try {
+        owned.child.kill('SIGKILL')
+      } catch {}
+    }
+  }
+  await Promise.all(
+    [...activeFixtures].map((directory) => rm(directory, { recursive: true, force: true }))
+  )
+})
 
 /** The shim logs each step's arguments without the `pnpm` prefix, one step per line. */
-const laterSteps = /^(lint|typecheck)$/m
+const laterSteps = /^(lint|typecheck) DB_CLIENT=/m
 
 type FixtureOptions = {
   command?: 'normal' | 'hang' | 'missing'
   hook?: 'record-term' | 'fail-reap'
+  postgresOnly?: boolean
+  mixedDatabaseSpecs?: boolean
 }
 
 type Fixture = {
@@ -39,6 +106,7 @@ type Fixture = {
 
 async function makeCheckProcessFixture(options: FixtureOptions = {}): Promise<Fixture> {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'confirm-action-check-changed-'))
+  activeFixtures.add(directory)
   const root = path.join(directory, 'checkout')
   const bin = path.join(directory, 'bin')
   const supportBin = path.join(directory, 'support-bin')
@@ -65,23 +133,33 @@ async function makeCheckProcessFixture(options: FixtureOptions = {}): Promise<Fi
   runGit(['add', '.'])
   runGit(['commit', '-qm', 'fixture baseline'])
   const base = execFileSync(git, ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
-  await writeFile(path.join(root, 'src-trigger.ts'), 'export const changed = true\n')
-  runGit(['add', 'src-trigger.ts'])
-  runGit(['commit', '-qm', 'select static checks'])
+  if (options.postgresOnly || options.mixedDatabaseSpecs) {
+    await mkdir(path.join(root, 'tests'), { recursive: true })
+    await writeFile(path.join(root, 'tests/postgres.spec.ts'), 'export {}\n')
+    if (options.mixedDatabaseSpecs) {
+      await writeFile(path.join(root, 'tests/password_confirmations.spec.ts'), 'export {}\n')
+    }
+  } else {
+    await writeFile(path.join(root, 'src-trigger.ts'), 'export const changed = true\n')
+    runGit(['add', 'src-trigger.ts'])
+    runGit(['commit', '-qm', 'select static checks'])
+  }
   const log = path.join(directory, 'commands.log')
   const ready = path.join(directory, 'descendant.pid')
   const termSent = path.join(directory, 'term-sent')
   await writeFile(log, '')
 
-  await writeFile(
-    path.join(root, 'worker.js'),
-    `import { rename, writeFile } from 'node:fs/promises'\nprocess.on('SIGTERM', () => {})\nawait writeFile(${JSON.stringify(ready + '.tmp')}, String(process.pid))\nawait rename(${JSON.stringify(ready + '.tmp')}, ${JSON.stringify(ready)})\nsetInterval(() => {}, 1000)\n`
-  )
+  if (!options.postgresOnly && !options.mixedDatabaseSpecs) {
+    await writeFile(
+      path.join(root, 'worker.js'),
+      `import { rename, writeFile } from 'node:fs/promises'\nprocess.on('SIGTERM', () => {})\nawait writeFile(${JSON.stringify(ready + '.tmp')}, String(process.pid))\nawait rename(${JSON.stringify(ready + '.tmp')}, ${JSON.stringify(ready)})\nsetInterval(() => {}, 1000)\n`
+    )
+  }
   if (options.command !== 'missing') {
     const commandPath = path.join(bin, 'pnpm')
     await writeFile(
       commandPath,
-      `#!${process.execPath}\nimport { spawn } from 'node:child_process'\nimport { readFile, writeFile } from 'node:fs/promises'\nconst commandArguments = process.argv.slice(2)\nawait writeFile(${JSON.stringify(log)}, (await readFile(${JSON.stringify(log)}, 'utf8')) + commandArguments.join(' ') + '\\n')\nif (process.env.CHECK_CHANGED_FLOOD && commandArguments[0] === 'exec') {\n  const line = 'x'.repeat(1023) + '\\n'\n  const block = line.repeat(1024)\n  for (let mib = 0; mib < Number(process.env.CHECK_CHANGED_FLOOD); mib++) {\n    if (!process.stdout.write(block)) await new Promise((resolve) => process.stdout.once('drain', resolve))\n  }\n}\nif (process.env.CHECK_CHANGED_HANG === '1') {\n  spawn(process.execPath, ['worker.js'], { cwd: process.cwd(), stdio: 'ignore' })\n  for (let attempt = 0; attempt < 250; attempt++) {\n    if (await readFile(${JSON.stringify(ready)}, 'utf8').catch(() => '')) break\n    await new Promise((resolve) => setTimeout(resolve, 20))\n  }\n  setInterval(() => {}, 1000)\n}\n`,
+      `#!${process.execPath}\nimport { spawn } from 'node:child_process'\nimport { readFile, writeFile } from 'node:fs/promises'\nconst commandArguments = process.argv.slice(2)\nif (commandArguments[0] === 'quick:test') console.log('Tests  3 passed (3)')\nawait writeFile(${JSON.stringify(log)}, (await readFile(${JSON.stringify(log)}, 'utf8')) + commandArguments.join(' ') + ' DB_CLIENT=' + (process.env.DB_CLIENT ?? '') + '\\n')\nif (process.env.CHECK_CHANGED_FLOOD && commandArguments[0] === 'exec') {\n  const line = 'x'.repeat(1023) + '\\n'\n  const block = line.repeat(1024)\n  for (let mib = 0; mib < Number(process.env.CHECK_CHANGED_FLOOD); mib++) {\n    if (!process.stdout.write(block)) await new Promise((resolve) => process.stdout.once('drain', resolve))\n  }\n}\nif (process.env.CHECK_CHANGED_HANG === '1') {\n  spawn(process.execPath, ['worker.js'], { cwd: process.cwd(), stdio: 'ignore' })\n  for (let attempt = 0; attempt < 250; attempt++) {\n    if (await readFile(${JSON.stringify(ready)}, 'utf8').catch(() => '')) break\n    await new Promise((resolve) => setTimeout(resolve, 20))\n  }\n  setInterval(() => {}, 1000)\n}\n`,
       { mode: 0o755 }
     )
   }
@@ -103,6 +181,7 @@ async function makeCheckProcessFixture(options: FixtureOptions = {}): Promise<Fi
   }
   delete environment.CHECK_CHANGED_HANG
   delete environment.CHECK_CHANGED_FLOOD
+  if (options.postgresOnly) delete environment.DB_CLIENT
   if (options.command === 'hang') environment.CHECK_CHANGED_HANG = '1'
   if (options.hook) {
     environment.NODE_OPTIONS =
@@ -114,14 +193,15 @@ async function makeCheckProcessFixture(options: FixtureOptions = {}): Promise<Fi
 /** Start the runner in its own process group and own it, and anything it starts, from now on. */
 function launch(
   fixture: Fixture,
-  cleanup: (callback: () => void | Promise<void>) => void
+  cleanup: (callback: () => void | Promise<void>) => void,
+  staticOnly = true
 ): ChildProcess {
   const child = spawn(
     process.execPath,
     [
       '--import=@poppinss/ts-exec',
       path.join(fixture.root, 'bin/check_changed.ts'),
-      '--static',
+      ...(staticOnly ? ['--static'] : []),
       fixture.base,
     ],
     {
@@ -131,13 +211,196 @@ function launch(
       detached: true,
     }
   )
-  cleanup(() => {
+  const identity = trackChild(child)
+  cleanup(async () => {
+    const expected = await identity
+    if (!child.pid) return
+    if (expected) {
+      if ((await processIdentity(child.pid)) !== expected) return
+    } else if (child.exitCode !== null || child.signalCode !== null) {
+      return
+    }
     try {
-      process.kill(-child.pid!, 'SIGKILL')
+      process.kill(-child.pid, 'SIGKILL')
     } catch {}
   })
   return child
 }
+
+function trackChild(child: ChildProcess): Promise<string | undefined> {
+  const identity = captureProcessIdentity(child)
+  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
+  const owned = { child, identity, closed }
+  activeChildren.add(owned)
+  void closed.then(() => activeChildren.delete(owned))
+  return identity
+}
+
+function captureProcessIdentity(child: ChildProcess): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    let settled = false
+    const settle = (value: string | undefined) => {
+      if (settled) return
+      settled = true
+      resolve(value)
+    }
+    child.once('spawn', () => {
+      if (!child.pid) return settle(undefined)
+      void processIdentity(child.pid).then(settle, () => settle(undefined))
+    })
+    child.once('error', () => settle(undefined))
+  })
+}
+
+test('a changed PostgreSQL-only spec reports the manual requirement or runs with DB_CLIENT=pg', async ({
+  cleanup,
+  assert: japaAssert,
+}) => {
+  const fixture = await makeCheckProcessFixture({ postgresOnly: true })
+  cleanup(() => rm(fixture.directory, { recursive: true, force: true }))
+
+  const skippedChild = launch(fixture, cleanup, false)
+  const skippedOutput = await captureChildOutput(skippedChild)
+  const skipped = await collectExit(skippedChild, skippedOutput)
+  japaAssert.equal(skipped.code, 0, skipped.text)
+  japaAssert.match(skipped.text, /skip PostgreSQL tests .*set DB_CLIENT=pg/)
+  japaAssert.notMatch(await readFile(fixture.log, 'utf8'), /quick:test/)
+
+  await writeFile(fixture.log, '')
+  fixture.environment.DB_CLIENT = 'pg'
+  const postgresChild = launch(fixture, cleanup, false)
+  const postgresOutput = await captureChildOutput(postgresChild)
+  const postgres = await collectExit(postgresChild, postgresOutput)
+  japaAssert.equal(postgres.code, 0, postgres.text)
+  japaAssert.match(postgres.text, /pass PostgreSQL tests \(3 tests\)/)
+  japaAssert.match(
+    await readFile(fixture.log, 'utf8'),
+    /quick:test --files=tests\/postgres\.spec\.ts DB_CLIENT=pg/
+  )
+}).timeout(30_000)
+
+test('mixed database specs receive explicit SQLite and PostgreSQL clients', async ({
+  cleanup,
+  assert: japaAssert,
+}) => {
+  const fixture = await makeCheckProcessFixture({ mixedDatabaseSpecs: true })
+  cleanup(() => rm(fixture.directory, { recursive: true, force: true }))
+  fixture.environment.DB_CLIENT = 'pg'
+
+  const child = launch(fixture, cleanup, false)
+  const output = await captureChildOutput(child)
+  const result = await collectExit(child, output)
+  japaAssert.equal(result.code, 0, result.text)
+  const log = await readFile(fixture.log, 'utf8')
+  japaAssert.match(
+    log,
+    /quick:test --files=tests\/password_confirmations\.spec\.ts DB_CLIENT=better-sqlite3/
+  )
+  japaAssert.match(
+    log,
+    /quick:test --files=tests\/password_confirmations\.spec\.ts --files=tests\/postgres\.spec\.ts DB_CLIENT=pg/
+  )
+}).timeout(30_000)
+
+test('interrupting the full tooling suite releases its detached PostgreSQL fixtures', async ({
+  cleanup,
+}) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'confirm-action-suite-cancel-'))
+  activeFixtures.add(directory)
+  cleanup(async () => {
+    activeFixtures.delete(directory)
+    await rm(directory, { recursive: true, force: true })
+  })
+  const marker = path.join(directory, 'fixture.json')
+  const suite = spawn(
+    process.execPath,
+    [
+      '--import=@poppinss/ts-exec',
+      '--enable-source-maps',
+      path.join(repoRoot, 'bin/test.ts'),
+      '--files=tests/tooling/pg_script.spec.ts',
+    ],
+    {
+      cwd: repoRoot,
+      env: { ...process.env, MOCK_CANCEL_SUITE_MARKER: marker },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    }
+  )
+  const identityPromise = trackChild(suite)
+  const output = await captureChildOutput(suite)
+  const identity = await identityPromise
+  cleanup(async () => {
+    if (identity && suite.pid && (await processIdentity(suite.pid)) === identity) {
+      try {
+        process.kill(-suite.pid, 'SIGKILL')
+      } catch {}
+    }
+  })
+  await waitForFile(marker, 30_000)
+  const fixture = JSON.parse(await readFile(marker, 'utf8')) as {
+    directory: string
+    dockerPid: number
+  }
+  process.kill(-suite.pid!, 'SIGTERM')
+  const result = await collectExit(suite, output)
+  assert.equal(result.code, 143, result.text)
+  assert.equal(await isAlive(fixture.dockerPid), false)
+  await assert.rejects(() => access(fixture.directory), /ENOENT/)
+}).timeout(45_000)
+
+test('interrupting the tooling suite releases detached check-changed children', async ({
+  cleanup,
+  assert: japaAssert,
+}) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'confirm-action-check-suite-cancel-'))
+  activeFixtures.add(directory)
+  cleanup(async () => {
+    activeFixtures.delete(directory)
+    await rm(directory, { recursive: true, force: true })
+  })
+  const marker = path.join(directory, 'worker.json')
+  const suite = spawn(
+    process.execPath,
+    [
+      '--import=@poppinss/ts-exec',
+      '--enable-source-maps',
+      path.join(repoRoot, 'bin/test.ts'),
+      '--files=tests/tooling/check_changed_process.spec.ts',
+      '--tests=TERM-resistant descendants receive KILL, are reaped, and block later selected checks',
+    ],
+    {
+      cwd: repoRoot,
+      env: { ...process.env, MOCK_CANCEL_CHECK_CHANGED_MARKER: marker },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    }
+  )
+  const identityPromise = trackChild(suite)
+  const output = await captureChildOutput(suite)
+  const identity = await identityPromise
+  cleanup(async () => {
+    if (!suite.pid) return
+    if (identity) {
+      if ((await processIdentity(suite.pid)) !== identity) return
+    } else if (suite.exitCode !== null || suite.signalCode !== null) {
+      return
+    }
+    try {
+      process.kill(-suite.pid, 'SIGKILL')
+    } catch {}
+  })
+  await waitForFile(marker, 30_000)
+  const worker = JSON.parse(await readFile(marker, 'utf8')) as {
+    directory: string
+    workerPid: number
+  }
+  process.kill(-suite.pid!, 'SIGTERM')
+  const result = await collectExit(suite, output)
+  japaAssert.equal(result.code, 143, result.text)
+  japaAssert.equal(await isAlive(worker.workerPid), false)
+  await assert.rejects(() => access(worker.directory), /ENOENT/)
+}).timeout(45_000)
 
 /**
  * Wait for the hanging step's worker and own it. The runner starts each step in a process group
@@ -145,21 +408,30 @@ function launch(
  */
 async function ownDescendant(
   fixture: Fixture,
-  cleanup: (callback: () => void | Promise<void>) => void
-): Promise<number> {
+  cleanup: (callback: () => void | Promise<void>) => void,
+  procRoot?: string
+): Promise<{ pid: number; identity: string; group: number }> {
   const pid = await waitForPid(fixture.ready)
-  const group = Number(
-    execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }).trim()
-  )
-  assert.ok(Number.isSafeInteger(group) && group > 1, `worker ${pid} has no process group`)
-  cleanup(() => {
-    for (const target of [-group, pid]) {
+  const identity = await processIdentity(pid, procRoot)
+  const group = processGroup(pid)
+  assert.ok(identity, `worker ${pid} has no verified process identity`)
+  assert.ok(group, `worker ${pid} has no process group`)
+  cleanup(async () => {
+    if (!(await isAlive(pid))) return
+    if ((await processIdentity(pid, procRoot)) !== identity) return
+    const currentGroup = processGroup(pid)
+    if (currentGroup === group) {
       try {
-        process.kill(target, 'SIGKILL')
+        process.kill(-group, 'SIGKILL')
+      } catch {}
+    }
+    if ((await processIdentity(pid, procRoot)) === identity) {
+      try {
+        process.kill(pid, 'SIGKILL')
       } catch {}
     }
   })
-  return pid
+  return { pid, identity, group }
 }
 
 test('runs selected static checks normally and observes a missing command spawn error', async ({
@@ -194,14 +466,41 @@ test('TERM-resistant descendants receive KILL, are reaped, and block later selec
   cleanup(() => rm(fixture.directory, { recursive: true, force: true }))
   const child = launch(fixture, cleanup)
   const output = await captureChildOutput(child)
-  const descendantPid = await ownDescendant(fixture, cleanup)
+  const descendant = await ownDescendant(fixture, cleanup)
+  if (process.env.MOCK_CANCEL_CHECK_CHANGED_MARKER) {
+    const marker = process.env.MOCK_CANCEL_CHECK_CHANGED_MARKER
+    const temporaryMarker = `${marker}.tmp`
+    await writeFile(
+      temporaryMarker,
+      JSON.stringify({ directory: fixture.directory, workerPid: descendant.pid })
+    )
+    await rename(temporaryMarker, marker)
+    await new Promise<void>(() => {})
+  }
   child.kill('SIGTERM')
   const result = await collectExit(child, output)
   assert.equal(result.code, 143, result.text)
   assert.match(result.text, /fail format \(exit killed\)/)
   assert.doesNotMatch(await readFile(fixture.log, 'utf8'), laterSteps)
-  assert.equal(await isAlive(descendantPid), false)
+  assert.equal(await isAlive(descendant.pid), false)
   assert.doesNotMatch(result.text, /UnhandledPromiseRejection|unhandledRejection/)
+}).timeout(20_000)
+
+test('cancels a worker when proc-based identity probing is unavailable', async ({ cleanup }) => {
+  const fixture = await makeCheckProcessFixture({ command: 'hang' })
+  cleanup(() => rm(fixture.directory, { recursive: true, force: true }))
+  const child = launch(fixture, cleanup)
+  const output = await captureChildOutput(child)
+  const descendant = await ownDescendant(
+    fixture,
+    cleanup,
+    path.join(fixture.directory, 'missing-proc')
+  )
+  assert.match(descendant.identity, /worker\.js/)
+  child.kill('SIGTERM')
+  const result = await collectExit(child, output)
+  assert.equal(result.code, 143, result.text)
+  assert.equal(await isAlive(descendant.pid), false)
 }).timeout(20_000)
 
 test('a second signal escalates immediately while the first signal determines the exit code', async ({
@@ -211,13 +510,13 @@ test('a second signal escalates immediately while the first signal determines th
   cleanup(() => rm(fixture.directory, { recursive: true, force: true }))
   const child = launch(fixture, cleanup)
   const output = await captureChildOutput(child)
-  const descendantPid = await ownDescendant(fixture, cleanup)
+  const descendant = await ownDescendant(fixture, cleanup)
   child.kill('SIGTERM')
   await waitForFile(fixture.termSent)
   child.kill('SIGINT')
   const result = await collectExit(child, output)
   assert.equal(result.code, 143, result.text)
-  assert.equal(await isAlive(descendantPid), false)
+  assert.equal(await isAlive(descendant.pid), false)
   assert.doesNotMatch(await readFile(fixture.log, 'utf8'), laterSteps)
 }).timeout(15_000)
 

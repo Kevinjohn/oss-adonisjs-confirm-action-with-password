@@ -11,7 +11,13 @@ import { randomUUID } from 'node:crypto'
 import { RuntimeException } from '@adonisjs/core/exceptions'
 import { test } from '@japa/runner'
 import type { Fixture } from './helpers.ts'
-import { bootFixture, buildThrottleKeys, readCallResult, makeSessionGuard } from './helpers.ts'
+import {
+  bootFixture,
+  buildThrottleKeys,
+  readCallResult,
+  makeSessionGuard,
+  testDatabaseClient,
+} from './helpers.ts'
 import type { ConfirmationRequest } from '../src/types.ts'
 import { PasswordConfirmations } from '../src/password_confirmations.ts'
 import { defineConfig } from '../src/define_config.ts'
@@ -41,6 +47,25 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.3', (group) => {
     fixture.clock.now = Date.now()
   })
   group.each.timeout(30_000)
+
+  test('SQLite retains accepted NUL text in opaque request values', async ({ assert }) => {
+    const confirmations = fixture.makePasswordConfirmations({ throttle: false })
+    const { input } = await signInTestUser()
+    const operation = 'nul\0operation'
+    const scope = 'nul\0scope'
+    const issued = await confirmations.confirmPassword(input, {
+      operation,
+      scope,
+      intent: {},
+      password: PW,
+    })
+    await confirmations.withConfirmation(
+      input,
+      { confirmationId: issued.confirmationId, operation, scope, intent: {} },
+      async () => {}
+    )
+    assert.isString(issued.confirmationId)
+  }).skip(testDatabaseClient !== 'better-sqlite3')
 
   test('issues after the password check and spends exactly once, with the product write', async ({
     assert,
@@ -295,9 +320,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.3', (group) => {
     assert.equal(await short.prune(), 1)
   })
 
-  test('prune deletes through the prune indexes instead of scanning the table', async ({
-    assert,
-  }) => {
+  test('prune predicates remain eligible for the prune indexes', async ({ assert }) => {
     await fixture.db.from('password_confirmations').delete()
     const { email, input } = await signInTestUser()
     const confirmations = fixture.makePasswordConfirmations({ throttle: false })
@@ -309,11 +332,15 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.3', (group) => {
     }
     await confirmations.confirmPassword(input, { ...request, password: PW })
     const client = fixture.db.connection().getWriteClient()
-    const deletes: { sql: string; bindings: readonly unknown[] }[] = []
+    const deletes: { sql: string; bindings: number[] }[] = []
     const transactions: string[] = []
     const capture = (query: { sql: string; bindings?: readonly unknown[] }) => {
       if (/^delete\b/i.test(query.sql)) {
-        deletes.push({ sql: query.sql, bindings: query.bindings ?? [] })
+        const bindings = [...(query.bindings ?? [])]
+        if (!bindings.every((binding) => typeof binding === 'number')) {
+          throw new Error('Prune binds only epoch millisecond cutoffs')
+        }
+        deletes.push({ sql: query.sql, bindings })
       } else if (/^(begin|start transaction|savepoint)\b/i.test(query.sql)) {
         transactions.push(query.sql)
       }
@@ -329,9 +356,21 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.3', (group) => {
     // Each delete commits on its own, so prune never holds one delete's locks during the next.
     assert.deepEqual(transactions, [])
     for (const { sql, bindings } of deletes) {
-      const plan = await fixture.db.rawQuery(`EXPLAIN QUERY PLAN ${sql}`, [...bindings])
-      const steps = (plan as { detail: string }[]).map((step) => step.detail)
-      assert.notInclude(steps.join('\n'), 'SCAN password_confirmations', sql)
+      if (fixture.db.connection().dialect.name === 'postgres') {
+        // With four rows PostgreSQL can prefer a sequential scan. Check that the predicate
+        // admits an index-backed plan without depending on the planner's cost estimates.
+        await fixture.db.transaction(async (trx) => {
+          await trx.rawQuery('SET LOCAL enable_seqscan = off')
+          // Knex emitted PostgreSQL's native placeholders. rawQuery expects Knex placeholders.
+          const plan = await trx.rawQuery(`EXPLAIN ${sql.replace(/\$\d+/g, '?')}`, [...bindings])
+          const steps = plan.rows.map((step: { 'QUERY PLAN': string }) => step['QUERY PLAN'])
+          assert.match(steps.join('\n'), /password_confirmations_(?:consumed|expires)_at_index/)
+        })
+      } else {
+        const plan = await fixture.db.rawQuery(`EXPLAIN QUERY PLAN ${sql}`, [...bindings])
+        const steps = (plan as { detail: string }[]).map((step) => step.detail)
+        assert.notInclude(steps.join('\n'), 'SCAN password_confirmations', sql)
+      }
     }
   })
 
@@ -455,8 +494,12 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.3', (group) => {
       const error = await row()
         .update(invalid)
         .catch((failure: unknown) => failure)
-      assert.propertyVal(error, 'code', 'SQLITE_CONSTRAINT_CHECK')
-      assert.include((error as Error).message, rule)
+      if (fixture.db.connection().dialect.name === 'postgres') {
+        assert.propertyVal(error, 'code', '23514')
+      } else {
+        assert.propertyVal(error, 'code', 'SQLITE_CONSTRAINT_CHECK')
+        assert.include((error as Error).message, rule)
+      }
       assert.deepEqual(await row().firstOrFail(), issued)
     }
   })
@@ -1197,9 +1240,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.3', (group) => {
     }
   })
 
-  test('sign-in ids are not reused after the newest is deleted (SQLite AUTOINCREMENT)', async ({
-    assert,
-  }) => {
+  test('sign-in ids are not reused after the newest row is deleted', async ({ assert }) => {
     const { email } = await signInTestUser()
     const a = await fixture.login(email, PW)
     const [newest] = await fixture.db.from('account_sessions').max('id as id')

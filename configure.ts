@@ -111,7 +111,7 @@ export async function configure(command: Configure) {
   ) {
     command.exitCode = 1
     command.logger.logError(
-      'password_confirmations: --users-table and --table must be plain SQL identifiers and --user-id-type integer, string or uuid'
+      'password_confirmations: --table and --users-table must be plain SQL identifiers and --user-id-type integer, string or uuid'
     )
     return
   }

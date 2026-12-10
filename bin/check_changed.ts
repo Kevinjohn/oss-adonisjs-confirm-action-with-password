@@ -164,6 +164,7 @@ function runCheckStep(
     const child = spawn(step.command[0], step.command.slice(1), {
       cwd: root,
       detached: true,
+      env: step.env ? { ...process.env, ...step.env } : process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     active = child
@@ -260,7 +261,10 @@ if (
 const changes = listChangedFiles(base)
 console.log(`[check:changed] ${changes.length} changed files since the merge-base with ${base}`)
 let hasFailedCheck = false
-for (const step of planChangedChecks(changes, { static: flags.includes('--static') })) {
+for (const step of planChangedChecks(changes, {
+  static: flags.includes('--static'),
+  postgres: process.env.DB_CLIENT === 'pg',
+})) {
   if (interruptedBy || !isProcessOwnershipResolved) break
   if ('skip' in step) {
     console.log(`skip ${step.label} (${step.skip})`)

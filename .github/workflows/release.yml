@@ -34,7 +34,8 @@ jobs:
           if ! gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=latest&per_page=100" |
             jq -e '
               .jobs | map(select(.status == "completed" and .conclusion == "success") | .name)
-              | index("checks") != null
+              | . as $passed
+              | all("checks (better-sqlite3)", "checks (pg)"; . as $required | $passed | index($required) != null)
             '; then
             echo "::error::Required checks.yml jobs did not all complete successfully for $GITHUB_SHA."
             exit 1

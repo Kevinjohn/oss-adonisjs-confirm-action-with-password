@@ -29,6 +29,150 @@ test('a changed spec runs on its own and requires executed tests', ({ assert }) 
   assert.deepEqual(Object.keys(listRunnableSteps(plan)), ['format', 'lint', 'typecheck', 'tests'])
   assert.deepInclude(tests, {
     command: ['pnpm', 'quick:test', '--files=tests/password_confirmations.spec.ts'],
+    env: { DB_CLIENT: 'better-sqlite3' },
+    countsTests: true,
+    requiresTests: true,
+  })
+})
+
+test('an opted-in PostgreSQL run repeats changed shared specs on both dialects', ({ assert }) => {
+  const plan = planChangedChecks(makeChangedPaths('tests/password_confirmations.spec.ts'), {
+    postgres: true,
+  })
+  assert.deepInclude(
+    plan.find((step) => step.label === 'PostgreSQL tests'),
+    {
+      command: ['pnpm', 'quick:test', '--files=tests/password_confirmations.spec.ts'],
+      env: { DB_CLIENT: 'pg' },
+      countsTests: true,
+      requiresTests: true,
+    }
+  )
+})
+
+test('an opted-in PostgreSQL run repeats the full suite for source-only changes', ({ assert }) => {
+  assert.deepInclude(
+    planChangedChecks(makeChangedPaths('src/password_confirmations.ts'), { postgres: true }),
+    {
+      label: 'PostgreSQL tests',
+      command: ['pnpm', 'quick:test'],
+      env: { DB_CLIENT: 'pg' },
+      countsTests: true,
+      requiresTests: true,
+    }
+  )
+})
+
+test('--static selects the PostgreSQL integration spec instead of the full suite', ({ assert }) => {
+  assert.deepInclude(
+    planChangedChecks(makeChangedPaths('src/password_confirmations.ts'), {
+      postgres: true,
+      static: true,
+    }),
+    {
+      label: 'PostgreSQL tests',
+      command: ['pnpm', 'quick:test', '--files=tests/postgres.spec.ts'],
+      env: { DB_CLIENT: 'pg' },
+      countsTests: true,
+      requiresTests: true,
+    }
+  )
+  const plan = planChangedChecks(
+    makeChangedPaths('src/password_confirmations.ts', 'tests/password_confirmations.spec.ts'),
+    { postgres: true, static: true }
+  )
+  assert.deepInclude(plan, {
+    label: 'PostgreSQL tests',
+    command: ['pnpm', 'quick:test', '--files=tests/password_confirmations.spec.ts'],
+    env: { DB_CLIENT: 'pg' },
+    countsTests: true,
+    requiresTests: true,
+  })
+  assert.notDeepInclude(
+    plan.find((step) => step.label === 'PostgreSQL tests'),
+    { command: ['pnpm', 'quick:test'] }
+  )
+})
+
+test('--static omits a deleted PostgreSQL integration fallback', ({ assert }) => {
+  const plan = planChangedChecks(
+    [
+      ...makeChangedPaths('src/password_confirmations.ts'),
+      { path: 'tests/postgres.spec.ts', deleted: true },
+    ],
+    { postgres: true, static: true }
+  )
+  assert.isUndefined(plan.find((step) => step.label === 'PostgreSQL tests'))
+})
+
+test('a PostgreSQL-only spec requires a configured database and reports its own executed tests', ({
+  assert,
+}) => {
+  const changes = makeChangedPaths('tests/postgres.spec.ts')
+  const defaultPlan = planChangedChecks(changes)
+  assert.deepInclude(defaultPlan, {
+    label: 'tests',
+    skip: 'no SQLite test files changed',
+  })
+  assert.deepInclude(defaultPlan, {
+    label: 'PostgreSQL tests',
+    skip: 'set DB_CLIENT=pg and database connection settings, then run pnpm check:changed',
+  })
+
+  const postgresCheck = planChangedChecks(changes, { postgres: true }).find(
+    (step) => step.label === 'PostgreSQL tests'
+  )
+  assert.deepInclude(postgresCheck, {
+    command: ['pnpm', 'quick:test', '--files=tests/postgres.spec.ts'],
+    env: { DB_CLIENT: 'pg' },
+    countsTests: true,
+    requiresTests: true,
+  })
+})
+
+test('mixed database specs run the SQLite and PostgreSQL cases separately', ({ assert }) => {
+  const plan = planChangedChecks(
+    makeChangedPaths('tests/password_confirmations.spec.ts', 'tests/postgres.spec.ts'),
+    { postgres: true }
+  )
+  assert.deepInclude(plan, {
+    label: 'tests',
+    command: ['pnpm', 'quick:test', '--files=tests/password_confirmations.spec.ts'],
+    env: { DB_CLIENT: 'better-sqlite3' },
+    countsTests: true,
+    requiresTests: true,
+  })
+  assert.deepInclude(plan, {
+    label: 'PostgreSQL tests',
+    command: [
+      'pnpm',
+      'quick:test',
+      '--files=tests/password_confirmations.spec.ts',
+      '--files=tests/postgres.spec.ts',
+    ],
+    env: { DB_CLIENT: 'pg' },
+    countsTests: true,
+    requiresTests: true,
+  })
+})
+
+test('PostgreSQL specs remain separately selected when other changes require the full SQLite suite', ({
+  assert,
+}) => {
+  const plan = planChangedChecks(makeChangedPaths('tests/postgres.spec.ts', 'tests/helpers.ts'), {
+    postgres: true,
+  })
+  assert.deepInclude(plan, {
+    label: 'tests',
+    command: ['pnpm', 'quick:test'],
+    env: { DB_CLIENT: 'better-sqlite3' },
+    countsTests: true,
+    requiresTests: true,
+  })
+  assert.deepInclude(plan, {
+    label: 'PostgreSQL tests',
+    command: ['pnpm', 'quick:test'],
+    env: { DB_CLIENT: 'pg' },
     countsTests: true,
     requiresTests: true,
   })

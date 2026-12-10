@@ -119,7 +119,11 @@ test.group('host database compatibility', (group) => {
   test('two app instances observe the same database limiter block and isolate other accounts', async ({
     assert,
   }) => {
-    const peer = await bootFixture({ hostProfile: true, sharedRoot: fixture.root })
+    const peer = await bootFixture({
+      hostProfile: true,
+      sharedRoot: fixture.root,
+      reuseDatabase: true,
+    })
     try {
       const { email, input } = await signInTestUser()
       const peerInput = await peer.login(email, PW)

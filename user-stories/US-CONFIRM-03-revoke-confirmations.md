@@ -13,7 +13,7 @@ As an account holder, I want confirmations tied to my current sign-in and creden
 
 - Password change/reset, sign-out, session revocation, restriction changes, completed email change, account deletion, sign-in expiry, and a new sign-in that supplies the previous handle end outstanding confirmations in the lifecycle cases exercised by the linked revocation spec.
 - Spending requires the live credential revision and same live sign-in; otherwise the service refuses before or during confirmation consumption. Recover with an eligible sign-in, then fresh password confirmation; a deleted account cannot issue new proof.
-- A custom guard passes the current account input to `authentication.revokeCredential` on sign-out and the previous session handle through `previousHandle` on replacement. The registry check rejects expired sessions, including when a configured absolute expiry has passed ahead of the stored idle deadline. Omitting them can leave a live registry row and its proof until expiry or revision change. The single-connection SQLite fixture also exercises a spend that starts before revocation and commits first. [Sign-out upgrade note](../CHANGELOG.md)
+- A custom guard passes the current account input to `authentication.revokeCredential` on sign-out and the previous session handle through `previousHandle` on replacement. The registry check rejects expired sessions, including when a configured absolute expiry has passed ahead of the stored idle deadline. Omitting them can leave a live registry row and its proof until expiry or revision change. The single-connection fixture on both supported database drivers also exercises a spend that starts before revocation and commits first. [Sign-out upgrade note](../CHANGELOG.md)
 
 ## User flow
 

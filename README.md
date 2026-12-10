@@ -61,7 +61,9 @@ connection's migration paths as a TypeScript file whose name ends in
 `_create_password_confirmations_table.ts` and sorts after the Account Kit sessions migration.
 Remove the stub's initial `exports` block and substitute the chosen table names and the
 `user_id` column declaration for the template expressions. Match the user ID type from the
-Account Kit migration. Rerun `configure` with the matching flags, then run `node ace migration:run`.
+Account Kit migration. PostgreSQL table names must fit in 63 bytes. The migration keeps Knex's
+conventional foreign-key and index names and shortens any PostgreSQL name that would be truncated.
+Rerun `configure` with the matching flags, then run `node ace migration:run`.
 
 <a id="usage"></a>
 
@@ -308,7 +310,15 @@ ahead removes rows up to the skew early.
 
 Use AdonisJS 7, Node.js 24 or later and Account Kit 0.17.3 with the session strategy and
 `sessionManagement` enabled. Use a server-side session store so sign-out invalidates a copied
-session cookie. The release is tested on SQLite. PostgreSQL compatibility is unverified.
+session cookie.
+
+| Database      | Driver           | Test coverage                                                              |
+| ------------- | ---------------- | -------------------------------------------------------------------------- |
+| SQLite        | `better-sqlite3` | Full integration suite                                                     |
+| PostgreSQL 16 | `pg`             | Full integration suite, including migration rollback and concurrent writes |
+
+The checks workflow runs the suite for both drivers. Use `pnpm test` locally for SQLite or
+`pnpm test:pg` with Docker for PostgreSQL 16.
 
 ## License
 

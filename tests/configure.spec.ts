@@ -7,6 +7,7 @@
  * file that was distributed with this source code.
  */
 
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile, rename, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
@@ -15,7 +16,7 @@ import { test } from '@japa/runner'
 import type Configure from '@adonisjs/core/commands/configure'
 import { configure } from '../configure.ts'
 import { MigrationRunner } from '@adonisjs/lucid/migration'
-import { bootFixture, prepareConfiguredAppRoot } from './helpers.ts'
+import { bootFixture, prepareConfiguredAppRoot, testDatabaseClient } from './helpers.ts'
 
 /** Lightweight command for inspection-only failures: no host packages or codemods are needed. */
 function inspectionCommand(root: string, database?: unknown) {
@@ -69,18 +70,18 @@ test.group('configure', () => {
     assert.lengthOf(migrations, 1)
     const [migrationFile] = migrations
     const migration = await fs.contents(join('database/migrations', migrationFile.path))
+    assert.include(migration, `table.integer('user_id').unsigned().notNullable()`)
     assert.include(
       migration,
-      `table.integer('user_id').unsigned().notNullable().references('id').inTable('users')`
-    )
-    assert.include(
-      migration,
-      `table.integer('account_session_id').unsigned().notNullable().references('id').inTable('account_sessions').onDelete('CASCADE')`
+      `table.foreign('account_session_id', shortenedName('account_session_id', 'foreign')).references('id').inTable('account_sessions').onDelete('CASCADE')`
     )
     assert.include(migration, `protected tableName = 'password_confirmations'`)
-    assert.include(migration, `table.index(['user_id'])`)
-    assert.include(migration, `table.index(['account_session_id'])`)
-    assert.include(migration, `table.index(['consumed_at'])`)
+    assert.include(migration, `table.index(['user_id'], shortenedName('user_id', 'index'))`)
+    assert.include(
+      migration,
+      `table.index(['account_session_id'], shortenedName('account_session_id', 'index'))`
+    )
+    assert.include(migration, `table.index(['consumed_at'], shortenedName('consumed_at', 'index'))`)
     const generatedConfig = await fs.contents('config/password_confirmations.ts')
     assert.include(generatedConfig, `window: '5m'`)
     assert.include(generatedConfig, `authorization: 'required'`)
@@ -122,6 +123,122 @@ test.group('configure', () => {
       await rm(root, { recursive: true, force: true })
     }
   }).timeout(30_000)
+
+  test('migrates and rolls back a table at PostgreSQL identifier length on either driver', async ({
+    assert,
+  }) => {
+    const table = 'c'.repeat(62)
+    const tableKey = createHash('sha256').update(table).digest('hex').slice(0, 16)
+    const secondTable = testDatabaseClient === 'pg' ? `pc_${tableKey}` : 'd'.repeat(70)
+    let secondSource = ''
+    const { root, ignitor } = await prepareConfiguredAppRoot()
+    try {
+      for (const file of await readdir(join(root, 'database/migrations'))) {
+        if (file.endsWith('_create_password_confirmations_table.ts')) {
+          await rm(join(root, 'database/migrations', file))
+        }
+      }
+      await rm(join(root, 'config/password_confirmations.ts'))
+      await ignitor
+        .ace()
+        .handle([
+          'configure',
+          '@kevinjohn/adonisjs-confirm-action-with-password',
+          `--table=${table}`,
+        ])
+      const { root: secondRoot, ignitor: secondIgnitor } = await prepareConfiguredAppRoot()
+      try {
+        for (const file of await readdir(join(secondRoot, 'database/migrations'))) {
+          if (file.endsWith('_create_password_confirmations_table.ts')) {
+            await rm(join(secondRoot, 'database/migrations', file))
+          }
+        }
+        await rm(join(secondRoot, 'config/password_confirmations.ts'))
+        await secondIgnitor
+          .ace()
+          .handle([
+            'configure',
+            '@kevinjohn/adonisjs-confirm-action-with-password',
+            `--table=${secondTable}`,
+          ])
+        const secondFiles = await readdir(join(secondRoot, 'database/migrations'))
+        const [secondMigration] = secondFiles.filter((file) =>
+          file.endsWith('_create_password_confirmations_table.ts')
+        )
+        if (!secondMigration) throw new Error('Second confirmation migration was not generated')
+        secondSource = await readFile(
+          join(secondRoot, 'database/migrations', secondMigration),
+          'utf8'
+        )
+      } finally {
+        await rm(secondRoot, { recursive: true, force: true })
+      }
+      const fixture = await bootFixture({ sharedRoot: root })
+      try {
+        await writeFile(
+          join(root, 'database/migrations/2100000000000_create_second_password_confirmations.ts'),
+          secondSource
+        )
+        const upSecond = new MigrationRunner(fixture.db, fixture.app, {
+          direction: 'up',
+          dryRun: false,
+        })
+        await upSecond.run()
+        if (upSecond.error) throw upSecond.error
+        await fixture.createUser('long-table@example.test', 'Password-Long-Table-7')
+        const input = await fixture.login('long-table@example.test', 'Password-Long-Table-7')
+        const service = fixture.makePasswordConfirmations({ table, throttle: false })
+        const issued = await service.confirmPassword(input, {
+          operation: 'long-table',
+          scope: 'migration-boundary',
+          intent: {},
+          password: 'Password-Long-Table-7',
+        })
+        await service.withConfirmation(
+          input,
+          {
+            confirmationId: issued.confirmationId,
+            operation: 'long-table',
+            scope: 'migration-boundary',
+            intent: {},
+          },
+          async () => {}
+        )
+        assert.isTrue(await fixture.db.connection().schema.hasTable(table))
+        assert.isTrue(await fixture.db.connection().schema.hasTable(secondTable))
+        if (testDatabaseClient === 'better-sqlite3') {
+          const indexes = (await fixture.db.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN (?, ?)",
+            [table, secondTable]
+          )) as { name: string }[]
+          assert.includeMembers(
+            indexes.map(({ name }) => name),
+            [`${table}_user_id_index`, `${secondTable}_account_session_id_index`]
+          )
+        }
+        const down = new MigrationRunner(fixture.db, fixture.app, {
+          direction: 'down',
+          dryRun: false,
+        })
+        await down.run()
+        if (down.error) throw down.error
+        assert.isFalse(await fixture.db.connection().schema.hasTable(secondTable))
+        assert.isTrue(await fixture.db.connection().schema.hasTable(table))
+        const upAgain = new MigrationRunner(fixture.db, fixture.app, {
+          direction: 'up',
+          dryRun: false,
+        })
+        await upAgain.run()
+        if (upAgain.error) throw upAgain.error
+        assert.isTrue(await fixture.db.connection().schema.hasTable(table))
+        assert.isTrue(await fixture.db.connection().schema.hasTable(secondTable))
+      } finally {
+        await fixture.close()
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }).timeout(60_000)
 
   test('warns when the Account Kit sessions migration is not there to sort after', async ({
     assert,
@@ -346,7 +463,16 @@ test.group('configure', () => {
         assert.match(confirmations[0].name, /^database\/migrations\/prior\//)
         assert.equal(confirmations[0].status, 'migrated')
         assert.isTrue(await fixture.db.connection().schema.hasTable('password_confirmations'))
-        assert.deepEqual(await fixture.db.rawQuery('PRAGMA foreign_keys'), [{ foreign_keys: 1 }])
+        if (fixture.db.connection().dialect.name === 'better-sqlite3') {
+          assert.deepEqual(await fixture.db.rawQuery('PRAGMA foreign_keys'), [{ foreign_keys: 1 }])
+        } else {
+          const constraints = await fixture.db
+            .from('information_schema.referential_constraints')
+            .whereRaw('constraint_schema = current_schema()')
+            .where('constraint_name', 'password_confirmations_account_session_id_foreign')
+            .firstOrFail()
+          assert.equal(constraints.delete_rule, 'CASCADE')
+        }
         await ignitor
           .ace()
           .handle([
