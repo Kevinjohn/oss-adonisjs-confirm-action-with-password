@@ -1,6 +1,6 @@
 # Public entry points
 
-The generated [API reference](api/) covers the declarations reachable from the package's public export map.
+See the [API overview](api.md) for links to the TypeScript entry points and instructions for generating the full reference.
 
 | Import path                                                                        | Purpose                                                                                                                            |
 | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |

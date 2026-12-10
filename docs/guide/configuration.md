@@ -9,7 +9,7 @@ The configure command creates `config/password_confirmations.ts`. `defineConfig`
 | `usersTable`       | `'users'`                          | Account Kit users table; align it with the migration.                                                                                                                                    |
 | `readPasswordHash` | built-in reader                    | Optional `(userId, trx)` reader for custom user/hash storage. It must use the supplied transaction and return the hash or `null`.                                                        |
 | `verifyPassword`   | application hash service           | Optional `(hashedPassword, password)` comparison. Return `false` for a wrong or malformed password; thrown errors are infrastructure failures.                                           |
-| `authorization`    | `'required'`                       | Set to `'password-only'` only when the host enforces authorization separately.                                                                                                           |
+| `authorization`    | `'required'`                       | Set to `'password-only'` only when the host enforces authorisation separately.                                                                                                           |
 | `authorize`        | none                               | Required policy, configured here or loaded through `PasswordConfirmationAuthorization`. Only literal `true` permits the request.                                                         |
 | `throttle`         | 5 attempts/minute, 20-minute block | Set requests, duration and block duration. `false` disables package throttling; the host must throttle before password hashing.                                                          |
 
@@ -37,7 +37,7 @@ export default defineConfig({
 
 Use the same pure hash comparison as the Account Kit adapter. Account Kit verifies under lock; this package reads the hash under lock, verifies outside the transaction, then rechecks before issuing.
 
-## Authorization
+## Authorisation
 
 The default mode is `'required'`. Provide `authorize` in the config or register a loader from a host provider before the service first resolves. The callback runs during the password snapshot, at issuance, and at spend under the Account Kit lock; it may run again if SQLite retries a transaction. Keep it database-only on the supplied transaction. Request-bound state such as impersonation is not part of the Account Kit context, so check that state in the route before password confirmation and before spending.
 
@@ -58,4 +58,4 @@ Choose `authorization: 'password-only'` only when the application checks permiss
 
 By default, the limiter allows five wrong password checks per account per minute, then blocks for 20 minutes. Register the limiter provider and use a shared store across app processes. Setting `throttle: false` transfers the responsibility to the host route; reserve attempts before hashing.
 
-`operation` and `scope` are strings. `intent` must be JSON-compatible and is snapshotted when each method starts: plain objects contribute enumerable string keys, arrays contribute elements, and `-0` is normalized to `0`. Bind only small operation inputs such as IDs, amounts or a digest. The canonical request is passed to the policy and protected callback. Confirmation IDs are opaque strings; do not validate them as UUIDs.
+`operation` and `scope` are strings. `intent` must be JSON-compatible and is snapshotted when each method starts: plain objects contribute enumerable string keys, arrays contribute elements, and `-0` is normalised to `0`. Bind only small operation inputs such as IDs, amounts or a digest. The canonical request is passed to the policy and protected callback. Confirmation IDs are opaque strings; do not validate them as UUIDs.

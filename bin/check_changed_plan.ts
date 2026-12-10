@@ -38,13 +38,26 @@ const isEslintIgnored = (path: string) => /^(tests\/fixtures|tmp)\//.test(path)
 const isLintable = (path: string) =>
   (/\.[cm]?[jt]sx?$/.test(path) && !isEslintIgnored(path)) || dependencyFiles.includes(path)
 
+const isDocumentationInput = (path: string) =>
+  path.endsWith('.md') ||
+  /^(docs|\.vitepress|patches|src|providers|services|stubs)\//.test(path) ||
+  [
+    '.github/workflows/docs.yml',
+    'bin/docs_check.ts',
+    'configure.ts',
+    'index.ts',
+    'tsconfig.json',
+    'typedoc.json',
+    ...dependencyFiles,
+  ].includes(path)
+
 /** Files that cannot change the built package: specs, workflows, docs, stories and root Markdown. */
 function isOutsidePackage(path: string): boolean {
   return /^(docs|tests|user-stories|\.github)\//.test(path) || /^[^/]+\.md$/.test(path)
 }
 
 export interface PlanOptions {
-  /** Leave out every whole suite and the package build: one shared run covers them for a batch. */
+  /** Leave out whole suites and builds: one shared run covers them for a batch. */
   static?: boolean
 }
 
@@ -59,6 +72,7 @@ export function planChangedChecks(
   const specs = present.filter(isSpec)
   const shouldRunFullSuite = specs.length < changes.length
   const packageChanged = paths.some((path) => !isOutsidePackage(path))
+  const documentationChanged = paths.some(isDocumentationInput)
   const formatAll = paths.some((path) => formatterInputs.some((input) => input.test(path)))
 
   const buildCheckStep = (
@@ -68,7 +82,7 @@ export function planChangedChecks(
     command: string[],
     options: BuildCheckStepOptions = {}
   ): PlannedCheckStep => (when ? { label, command, ...options } : { label, skip: reason })
-  // Under --static a suite the files select is named in a skip line instead of run.
+  // Under --static a selected suite or build is named in a skip line instead of run.
   const buildSuiteStep = (
     when: boolean,
     reason: string,
@@ -113,6 +127,10 @@ export function planChangedChecks(
       'typecheck',
       ['pnpm', 'typecheck']
     ),
+    buildCheckStep(documentationChanged, 'no documentation inputs changed', 'docs:check', [
+      'pnpm',
+      'docs:check',
+    ]),
     ...(!shouldRunFullSuite
       ? [specsOnly]
       : staticOnly
@@ -126,6 +144,10 @@ export function planChangedChecks(
             },
           ]),
     buildSuiteStep(packageChanged, 'no package source changed', 'build', ['pnpm', 'build']),
+    buildSuiteStep(documentationChanged, 'no documentation inputs changed', 'docs:build', [
+      'pnpm',
+      'docs:build',
+    ]),
   ]
 }
 

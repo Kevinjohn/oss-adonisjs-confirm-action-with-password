@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a documentation site and generated TypeScript API reference, with local Markdown checks and a documentation build in CI.
+
 ## 0.12.2 - 2026-12-09
 
 - Require Account Kit `0.17.3` exactly. Upgrade the packages together.

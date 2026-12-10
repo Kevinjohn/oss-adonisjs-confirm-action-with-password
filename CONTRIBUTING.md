@@ -46,6 +46,21 @@ Run the repository scripts, not the bare tools. They carry the flags used by CI.
 | `pnpm build`         | Runs `pnpm lint`, compiles to `build/`, emits types and copies stubs |
 | `pnpm release`       | Runs the full release verification checks                            |
 
+## Documentation
+
+Use Node.js 24 and run `pnpm install --frozen-lockfile` before using the documentation scripts.
+
+| Script            | What it does                                                                                              |
+| ----------------- | --------------------------------------------------------------------------------------------------------- |
+| `pnpm docs:check` | Validates local Markdown links, heading anchors and marked source examples directly from a fresh checkout |
+| `pnpm docs:api`   | Generates the TypeDoc reference under `docs/reference/api/`                                               |
+| `pnpm docs:dev`   | Generates the API reference and starts the VitePress preview                                              |
+| `pnpm docs:build` | Generates the API reference and builds the site into `docs/.vitepress/dist/`                              |
+
+The preview and build generate their own API input. Keep generated output out of source control.
+`pnpm check:changed` selects both `docs:check` and `docs:build` when Markdown, site configuration,
+or other documentation inputs change. With `--static`, it still checks Markdown and skips the site build.
+
 ## Code layout
 
 - `src/` holds the confirmation service, configuration helper, errors, intent hashing and types.

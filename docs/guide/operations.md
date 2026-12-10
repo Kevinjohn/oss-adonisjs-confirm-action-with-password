@@ -8,7 +8,7 @@ Import errors from the package root and match them with `instanceof errors.<CODE
 | `E_PASSWORD_CONFIRMATION_DENIED`                    |    403 | Password did not match; the attempt counts against the throttle.                     |
 | `E_PASSWORD_CONFIRMATION_THROTTLED`                 |    429 | Account is blocked; `retryAfterSeconds` is set and the handler sends `Retry-After`.  |
 | `E_PASSWORD_CONFIRMATION_STALE`                     |    403 | The confirmation window elapsed between password check and issue.                    |
-| `E_PASSWORD_CONFIRMATION_FORBIDDEN`                 |    403 | The configured authorization callback did not return literal `true`.                 |
+| `E_PASSWORD_CONFIRMATION_FORBIDDEN`                 |    403 | The configured authorisation callback did not return literal `true`.                 |
 | `E_PASSWORD_CONFIRMATION_INVALID_REQUEST`           |    400 | Malformed operation, scope or non-JSON intent.                                       |
 | `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED` |    500 | Account Kit did not provide the required session registry row.                       |
 
@@ -24,7 +24,7 @@ If limiter storage fails while a successful issuance resets throttle state after
 
 Keep `authorize`, `readPasswordHash` and the protected callback database-only on the supplied transaction. SQLite may retry these callbacks. Send mail, make HTTP requests and perform other external effects outside them. Do not catch a nested Account Kit transaction error and return normally: that would commit the confirmation spend without completing the intended operation.
 
-The package does not provide CSRF protection or resource authorization. Protect the password issuance endpoint against cross-site POSTs, then check access in the policy, protected callback, or both. Preserve the caller's resource predicates in the protected write.
+The package does not provide CSRF protection or resource authorisation. Protect the password issuance endpoint against cross-site POSTs, then check access in the policy, protected callback, or both. Preserve the caller's resource predicates in the protected write.
 
 ## Clocks and pruning
 

@@ -53,7 +53,7 @@ await passwordConfirmations.withConfirmation(
 )
 ```
 
-The client sends the returned opaque `confirmationId` with the same operation, scope and intent to the protected endpoint. `withConfirmation` checks authorization, spends the proof, and passes the canonical frozen request as the callback's second argument. Use those callback values for the write. The callback's first argument contains the Account Kit account and transaction.
+The client sends the returned opaque `confirmationId` with the same operation, scope and intent to the protected endpoint. `withConfirmation` checks authorisation, spends the proof, and passes the canonical frozen request as the callback's second argument. Use those callback values for the write. The callback's first argument contains the Account Kit account and transaction.
 
 When code already runs inside `kit.authentication.withCurrent`, use `passwordConfirmations.consume(context, request)` with that active context and perform the protected write through its transaction. The service does not open a nested transaction for `consume`.
 

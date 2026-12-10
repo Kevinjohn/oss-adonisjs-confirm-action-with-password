@@ -7,6 +7,7 @@
  * file that was distributed with this source code.
  */
 
+import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { test } from '@japa/runner'
 
@@ -23,7 +24,9 @@ test('README installs the release archive for the current package version', asyn
   }
 })
 
-test('README links resolve from the packed archive or name this release', async ({ assert }) => {
+test('README links point to the archive, this release or the documentation home on main', async ({
+  assert,
+}) => {
   const manifest = JSON.parse(await readFile('package.json', 'utf8'))
   const readme = await readFile('README.md', 'utf8')
   // What the archive holds beside the README: package.json `files` plus what pnpm always packs.
@@ -35,12 +38,34 @@ test('README links resolve from the packed archive or name this release', async 
       `${target} is not in the archive; link the tagged repository file instead`
     )
   }
-  // The user-story catalogue belongs to this package; external recipes may pin their own revision.
-  const tagged = [
-    ...readme.matchAll(
-      /github\.com\/Kevinjohn\/oss-adonisjs-confirm-action-with-password\/blob\/([^/\s]+)\//g
-    ),
-  ].map(([, tag]) => tag)
-  assert.isAbove(tagged.length, 0)
-  for (const tag of tagged) assert.equal(tag, `v${manifest.version}`)
+  assert.include(readme, `[Documentation for main](${documentationHome})`)
+  assert.equal(
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', documentationPath], {
+      encoding: 'utf8',
+    }).trim(),
+    documentationPath
+  )
+  assert.isTrue(hasReleaseSourceRefs(readme, `v${manifest.version}`))
 })
+
+test('the documentation home does not exempt other nonrelease source links', ({ assert }) => {
+  const unrelatedLink = documentationHome.replace('/docs/README.md', '/docs/guide/index.md')
+  const releaseLink = documentationHome.replace('/main/', '/v1.2.3/')
+
+  assert.isTrue(hasReleaseSourceRefs(`[Guide](${releaseLink})`, 'v1.2.3'))
+  assert.isFalse(
+    hasReleaseSourceRefs(`[Guide](${releaseLink}) [Source](${unrelatedLink})`, 'v1.2.3')
+  )
+})
+
+const documentationPath = 'docs/README.md'
+const documentationHome = `https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/${documentationPath}`
+
+function hasReleaseSourceRefs(readme: string, versionTag: string): boolean {
+  const refs = [
+    ...readme.matchAll(
+      /https?:\/\/github\.com\/Kevinjohn\/oss-adonisjs-confirm-action-with-password\/blob\/([^/\s]+)\/[^)\s]+/g
+    ),
+  ].filter(([url]) => url !== documentationHome)
+  return refs.length > 0 && refs.every(([, tag]) => tag === versionTag)
+}
