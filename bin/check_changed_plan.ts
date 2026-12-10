@@ -80,6 +80,11 @@ export function planChangedChecks(
   const postgresRunSpecs = specs.filter((path) => !isPostgresSpec(path))
   const shouldRunFullSuite = specs.length < changes.length
   const packageChanged = paths.some((path) => !isOutsidePackage(path))
+  const postgresTargets = [...postgresRunSpecs, ...postgresSpecs]
+  const postgresStaticFallback =
+    postgres && staticOnly && shouldRunFullSuite && packageChanged && postgresTargets.length === 0
+      ? ['tests/postgres.spec.ts']
+      : []
   const documentationChanged = paths.some(isDocumentationInput)
   const formatAll = paths.some((path) => formatterInputs.some((input) => input.test(path)))
 
@@ -113,7 +118,7 @@ export function planChangedChecks(
     { env: { DB_CLIENT: 'better-sqlite3' }, countsTests: true, requiresTests: true }
   )
   const postgresCheck = buildCheckStep(
-    postgres && !staticOnly && (postgresSpecs.length > 0 || postgresRunSpecs.length > 0),
+    postgres && postgresTargets.length + postgresStaticFallback.length > 0,
     staticOnly
       ? '--static leaves out PostgreSQL tests'
       : postgresRunSpecs.length + postgresSpecs.length === 0
@@ -123,12 +128,15 @@ export function planChangedChecks(
     [
       'pnpm',
       'quick:test',
-      ...[...postgresRunSpecs, ...postgresSpecs].map((path) => `--files=${path}`),
+      ...[...postgresTargets, ...postgresStaticFallback].map((path) => `--files=${path}`),
     ],
     { env: { DB_CLIENT: 'pg' }, countsTests: true, requiresTests: true }
   )
   const postgresStep =
-    postgresSpecs.length > 0 || (postgres && postgresRunSpecs.length > 0) ? [postgresCheck] : []
+    postgresSpecs.length > 0 ||
+    (postgres && (postgresTargets.length > 0 || postgresStaticFallback.length > 0))
+      ? [postgresCheck]
+      : []
 
   return [
     formatAll
@@ -166,17 +174,7 @@ export function planChangedChecks(
         ? [
             { label: 'test suite', skip: '--static leaves out pnpm quick:test' },
             specsOnly,
-            ...(postgres
-              ? [
-                  {
-                    label: 'PostgreSQL tests',
-                    command: ['pnpm', 'quick:test'],
-                    env: { DB_CLIENT: 'pg' },
-                    countsTests: true,
-                    requiresTests: true,
-                  } satisfies ChangedCheckStep,
-                ]
-              : []),
+            ...postgresStep,
           ]
         : [
             {

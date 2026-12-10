@@ -41,9 +41,12 @@ export async function isAlive(pid: number): Promise<boolean> {
 }
 
 /** Stable identity for a PID while it is alive, used before fallback cleanup signals. */
-export async function processIdentity(pid: number): Promise<string | undefined> {
+export async function processIdentity(
+  pid: number,
+  procRoot = '/proc'
+): Promise<string | undefined> {
   try {
-    const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
+    const stat = await readFile(`${procRoot}/${pid}/stat`, 'utf8')
     const fields = stat
       .slice(stat.lastIndexOf(')') + 2)
       .trim()

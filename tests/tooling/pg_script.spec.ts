@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { rmSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from '@japa/runner'
@@ -74,6 +74,9 @@ type Fixture = {
   pullStarted: string
   pullTerminated: string
   releasePull: string
+  listStarted: string
+  listTerminated: string
+  releaseList: string
   dockerLog: string
   testStarted: string
   testTerminated: string
@@ -109,6 +112,8 @@ async function makeFixture(
     waitForStart?: boolean
     waitForReady?: boolean
     waitForRemoval?: boolean
+    ignoreRemoveTerm?: boolean
+    waitForList?: boolean
     signalDuringStartLaunch?: boolean
   } = {}
 ): Promise<Fixture> {
@@ -137,6 +142,9 @@ async function makeFixture(
     pullStarted: path.join(directory, 'pull-started'),
     pullTerminated: path.join(directory, 'pull-terminated'),
     releasePull: path.join(directory, 'release-pull'),
+    listStarted: path.join(directory, 'list-started'),
+    listTerminated: path.join(directory, 'list-terminated'),
+    releaseList: path.join(directory, 'release-list'),
     dockerLog: path.join(directory, 'docker.log'),
     testStarted: path.join(directory, 'test-started'),
     testTerminated: path.join(directory, 'test-terminated'),
@@ -159,6 +167,7 @@ async function makeFixture(
     await writeFile(fixture.releaseReady, '')
     await writeFile(fixture.releaseRemove, '')
     await writeFile(fixture.releaseLaunch, '')
+    await writeFile(fixture.releaseList, '')
     await writeFile(fixture.testTerminated, '')
     const child = fixture.child
     if (child?.pid) {
@@ -264,6 +273,7 @@ async function makeFixture(
     'fi',
     'if [[ "$1" == exec && "$*" == *postgres* ]]; then echo version; exit 0; fi',
     'if [[ "$1 $2 $3" == "container ls -aq" ]]; then',
+    '  if [[ "${MOCK_WAIT_FOR_LIST:-0}" == 1 ]]; then printf \'%s\\n\' "$$" > "$MOCK_DOCKER_CHILD_PID"; trap \'touch "$MOCK_LIST_TERMINATED"; exit 0\' TERM; touch "$MOCK_LIST_STARTED"; until [[ -e "$MOCK_RELEASE_LIST" ]]; do sleep 0.02; done; fi',
     '  invocation="" name_filter="" owner_filter="" mode_filter=""',
     '  while (($#)); do',
     '    if [[ "$1" == --filter && "$2" == name=* ]]; then name_filter="${2#name=^/}"; name_filter="${name_filter%\$}"; fi',
@@ -288,7 +298,7 @@ async function makeFixture(
     'fi',
     'if [[ "$1 $2" == "container rm" ]]; then',
     '  printf \'%s\\n\' "$$" > "$MOCK_DOCKER_CHILD_PID"',
-    '  if [[ "${MOCK_WAIT_FOR_REMOVAL:-0}" == 1 && ! -e "$MOCK_REMOVE_TERMINATED" ]]; then trap \'touch "$MOCK_REMOVE_TERMINATED"; exit 0\' TERM; touch "$MOCK_REMOVE_STARTED"; until [[ -e "$MOCK_RELEASE_REMOVE" ]]; do sleep 0.02; done; fi',
+    '  if [[ "${MOCK_WAIT_FOR_REMOVAL:-0}" == 1 && ! -e "$MOCK_REMOVE_TERMINATED" ]]; then trap \'touch "$MOCK_REMOVE_TERMINATED"; if [[ "${MOCK_IGNORE_REMOVE_TERM:-0}" != 1 ]]; then exit 0; fi\' TERM; touch "$MOCK_REMOVE_STARTED"; until [[ -e "$MOCK_RELEASE_REMOVE" ]]; do sleep 0.02; done; fi',
     '  rm -f "$MOCK_CREATED" "$MOCK_METADATA"; exit 0',
     'fi',
     'exit 0',
@@ -339,6 +349,9 @@ async function makeFixture(
     MOCK_PULL_STARTED: fixture.pullStarted,
     MOCK_PULL_TERMINATED: fixture.pullTerminated,
     MOCK_RELEASE_PULL: fixture.releasePull,
+    MOCK_LIST_STARTED: fixture.listStarted,
+    MOCK_LIST_TERMINATED: fixture.listTerminated,
+    MOCK_RELEASE_LIST: fixture.releaseList,
     MOCK_INVOCATION_LABEL: 'io.kevinjohn.confirm-action-password.invocation',
     MOCK_OWNER_LABEL: 'io.kevinjohn.confirm-action-password.test-root',
     MOCK_MODE_LABEL: 'io.kevinjohn.confirm-action-password.mode',
@@ -363,6 +376,8 @@ async function makeFixture(
     MOCK_WAIT_FOR_START: options.waitForStart ? '1' : '0',
     MOCK_WAIT_FOR_READY: options.waitForReady ? '1' : '0',
     MOCK_WAIT_FOR_REMOVAL: options.waitForRemoval ? '1' : '0',
+    MOCK_WAIT_FOR_LIST: options.waitForList ? '1' : '0',
+    MOCK_IGNORE_REMOVE_TERM: options.ignoreRemoveTerm ? '1' : '0',
     MOCK_SIGNAL_DURING_START_LAUNCH: options.signalDuringStartLaunch ? '1' : '0',
     MOCK_FAIL_CREATE: options.failCreate ? '1' : '0',
     MOCK_FOREIGN_NAME: options.foreignName ? '1' : '0',
@@ -407,6 +422,7 @@ async function makeFixture(
 }
 
 async function start(fixture: Fixture, mode: 'start' | 'stop' | 'test' = 'test') {
+  fixture.childClosed = false
   const child = spawn('bash', [runnerPath, mode], {
     cwd: repoRoot,
     detached: true,
@@ -441,6 +457,22 @@ test('removes a container created by Docker when create exits before returning i
   await assert.rejects(() => readFile(fixture.created), /ENOENT/)
 }).timeout(10_000)
 
+test('bounds invocation cleanup when its Docker lookup is held', async ({ cleanup, assert }) => {
+  const fixture = await makeFixture(cleanup, { failCreate: true, waitForList: true })
+  const { child, output } = await start(fixture)
+  const resultPromise = collectExit(child, output)
+  await waitForFile(fixture.listStarted)
+  const dockerPidContents = await readFile(fixture.dockerChildPid, 'utf8')
+  const dockerPid = Number(dockerPidContents.trim())
+  const result = await resultPromise
+  const log = await readFile(fixture.dockerLog, 'utf8')
+  assert.equal(result.code, 23, result.text)
+  assert.isFalse(await isAlive(dockerPid))
+  assert.match(result.text, /Cleanup failed for PostgreSQL invocation/)
+  assert.match(log, /container ls -aq .*label=io\.kevinjohn\.confirm-action-password\.invocation=/)
+  assert.notMatch(log, /container start/)
+}).timeout(10_000)
+
 test('cancels a missing-image pull and leaves no owned child or container', async ({
   cleanup,
   assert,
@@ -451,10 +483,10 @@ test('cancels a missing-image pull and leaves no owned child or container', asyn
   if (process.env.MOCK_CANCEL_SUITE_MARKER) {
     const dockerPidContents = await readFile(fixture.dockerChildPid, 'utf8')
     const dockerPid = Number(dockerPidContents.trim())
-    await writeFile(
-      process.env.MOCK_CANCEL_SUITE_MARKER,
-      JSON.stringify({ directory: fixture.directory, dockerPid })
-    )
+    const marker = process.env.MOCK_CANCEL_SUITE_MARKER
+    const temporaryMarker = `${marker}.tmp`
+    await writeFile(temporaryMarker, JSON.stringify({ directory: fixture.directory, dockerPid }))
+    await rename(temporaryMarker, marker)
     await new Promise<void>(() => {})
   }
   const dockerPidContents = await readFile(fixture.dockerChildPid, 'utf8')
@@ -594,25 +626,26 @@ test('bounds a blocked Docker removal and preserves the cancellation result', as
   cleanup,
   assert,
 }) => {
-  const fixture = await makeFixture(cleanup, { waitForStart: true, waitForRemoval: true })
+  const fixture = await makeFixture(cleanup, {
+    waitForStart: true,
+    waitForRemoval: true,
+    ignoreRemoveTerm: true,
+  })
   const { child, output } = await start(fixture)
   await waitForFile(fixture.startStarted)
   process.kill(-child.pid!, 'SIGTERM')
   await waitForFile(fixture.removeStarted)
   const startedAt = Date.now()
-  const release = setTimeout(() => void writeFile(fixture.releaseRemove, ''), 250)
   const result = await collectExit(child, output)
-  clearTimeout(release)
   const elapsed = Date.now() - startedAt
   const dockerPidContents = await readFile(fixture.dockerChildPid, 'utf8')
   const dockerPid = Number(dockerPidContents.trim())
   const log = await readFile(fixture.dockerLog, 'utf8')
   assert.equal(result.code, 143, result.text)
-  assert.isBelow(elapsed, 5_000)
+  assert.isBelow(elapsed, 25_000)
   assert.isFalse(await isAlive(dockerPid))
   assert.match(log, /container rm -fv fixture-container/)
-  await assert.rejects(() => readFile(fixture.created), /ENOENT/)
-}).timeout(35_000)
+}).timeout(30_000)
 
 test('bounds a stalled container create and cleans up its child and partial container', async ({
   cleanup,
@@ -708,6 +741,53 @@ test('stops only a manually started container owned by the exact name and worktr
     assert.equal(await readFile(fixture.created, 'utf8'), 'fixture-container\n')
   }
 }).timeout(15_000)
+
+test('interrupts a held manual-stop lookup and retires the owned Docker process', async ({
+  cleanup,
+  assert,
+}) => {
+  const fixture = await makeFixture(cleanup, { waitForList: true })
+  const started = await run(fixture, 'start')
+  assert.equal(started.code, 0, started.text)
+  const { child, output } = await start(fixture, 'stop')
+  await waitForFile(fixture.listStarted)
+  const dockerPidContents = await readFile(fixture.dockerChildPid, 'utf8')
+  const dockerPid = Number(dockerPidContents.trim())
+  child.kill('SIGTERM')
+  const result = await collectExit(child, output)
+  const log = await readFile(fixture.dockerLog, 'utf8')
+  assert.equal(result.code, 143, result.text)
+  assert.isFalse(await isAlive(dockerPid))
+  assert.match(log, /container ls -aq .*label=io\.kevinjohn\.confirm-action-password\.mode=start/)
+  assert.notMatch(log, /container rm -fv/)
+  await readFile(fixture.listTerminated)
+}).timeout(10_000)
+
+test('interrupts a stalled manual stop and bounds its process cleanup', async ({
+  cleanup,
+  assert,
+}) => {
+  const fixture = await makeFixture(cleanup, {
+    waitForRemoval: true,
+    ignoreRemoveTerm: true,
+  })
+  const started = await run(fixture, 'start')
+  assert.equal(started.code, 0, started.text)
+  fixture.env.DB_PORT = 'not-a-port'
+  const { child, output } = await start(fixture, 'stop')
+  await waitForFile(fixture.removeStarted)
+  const dockerPidContents = await readFile(fixture.dockerChildPid, 'utf8')
+  const dockerPid = Number(dockerPidContents.trim())
+  process.kill(-child.pid!, 'SIGTERM')
+  const startedAt = Date.now()
+  const result = await collectExit(child, output)
+  const elapsed = Date.now() - startedAt
+  const log = await readFile(fixture.dockerLog, 'utf8')
+  assert.equal(result.code, 143, result.text)
+  assert.isBelow(elapsed, 25_000)
+  assert.isFalse(await isAlive(dockerPid))
+  assert.match(log, /container rm -fv fixture-container/)
+}).timeout(30_000)
 
 test('registers the test process before an immediate signal and cleans its container', async ({
   cleanup,

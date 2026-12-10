@@ -63,6 +63,37 @@ test('an opted-in PostgreSQL run repeats the full suite for source-only changes'
   )
 })
 
+test('--static selects the PostgreSQL integration spec instead of the full suite', ({ assert }) => {
+  assert.deepInclude(
+    planChangedChecks(makeChangedPaths('src/password_confirmations.ts'), {
+      postgres: true,
+      static: true,
+    }),
+    {
+      label: 'PostgreSQL tests',
+      command: ['pnpm', 'quick:test', '--files=tests/postgres.spec.ts'],
+      env: { DB_CLIENT: 'pg' },
+      countsTests: true,
+      requiresTests: true,
+    }
+  )
+  const plan = planChangedChecks(
+    makeChangedPaths('src/password_confirmations.ts', 'tests/password_confirmations.spec.ts'),
+    { postgres: true, static: true }
+  )
+  assert.deepInclude(plan, {
+    label: 'PostgreSQL tests',
+    command: ['pnpm', 'quick:test', '--files=tests/password_confirmations.spec.ts'],
+    env: { DB_CLIENT: 'pg' },
+    countsTests: true,
+    requiresTests: true,
+  })
+  assert.notDeepInclude(
+    plan.find((step) => step.label === 'PostgreSQL tests'),
+    { command: ['pnpm', 'quick:test'] }
+  )
+})
+
 test('a PostgreSQL-only spec requires a configured database and reports its own executed tests', ({
   assert,
 }) => {

@@ -27,21 +27,39 @@ fi
 container=''
 child=''
 create_output=''
+lookup_output=''
+lookup_results=''
 pending_signal=''
 launching_command=false
 retiring_child=false
 
+capture_tracked_output() {
+  local timeout=$1 result=0
+  shift
+  lookup_output="$(mktemp "${TMPDIR:-/tmp}/confirm-action-postgres-lookup.XXXXXX")" || return 1
+  run_tracked_command "$timeout" "$@" >"$lookup_output" || result=$?
+  if [ "$result" -eq 0 ]; then lookup_results="$(cat "$lookup_output")" || result=$?; fi
+  if ! rm -f "$lookup_output"; then
+    echo "Cleanup failed to remove temporary Docker lookup output $lookup_output" >&2
+    if [ "$result" -eq 0 ]; then result=1; fi
+  fi
+  lookup_output=''
+  return "$result"
+}
+
 # ShellCheck does not follow the EXIT trap into this function.
 # shellcheck disable=SC2329
 remove_invocation_container() {
-  local ids id attempt
+  local id attempt status
   for ((attempt = 0; attempt < 5; attempt++)); do
-    ids="$(run_tracked_command 2 docker container ls -aq --no-trunc --filter "label=$owner_label=$root" \
-      --filter "label=$invocation_label=$invocation_id")" || return 1
-    if [ -n "$ids" ]; then
+    status=0
+    capture_tracked_output 2 docker container ls -aq --no-trunc --filter "label=$owner_label=$root" \
+      --filter "label=$invocation_label=$invocation_id" || status=$?
+    if [ "$status" -ne 0 ]; then return "$status"; fi
+    if [ -n "$lookup_results" ]; then
       while IFS= read -r id; do
         [ -z "$id" ] || run_tracked_command 5 docker container rm -fv "$id" >/dev/null || return 1
-      done <<<"$ids"
+      done <<<"$lookup_results"
       return 0
     fi
     sleep 0.2
@@ -86,6 +104,7 @@ run_tracked_command() {
   else
     if ! reap_child_group; then
       echo "Cleanup failed for PostgreSQL command process group $child" >&2
+      if [ -n "$pending_signal" ]; then exit "$(signal_status "$pending_signal")"; fi
       exit 124
     fi
     wait "$tracked_pid" 2>/dev/null || true
@@ -148,14 +167,13 @@ handle_signal() {
 cleanup() {
   local result=$1
   trap - EXIT
-  trap '' HUP INT TERM
+  trap ':' HUP INT TERM
   # A signal received while assigning a newly launched child is deferred until the
   # launch is complete. Keep its status, but do not let it abort owned cleanup commands.
   pending_signal=''
   if [ -n "$child" ] && ! reap_child_group; then
     echo "Cleanup failed for PostgreSQL test process group $child" >&2
     if [ "$result" -eq 0 ]; then result=1; fi
-    wait "$child" 2>/dev/null || true
     child=''
   fi
   if [ -n "$container" ]; then
@@ -174,6 +192,10 @@ cleanup() {
     echo "Cleanup failed to remove temporary Docker create output $create_output" >&2
     if [ "$result" -eq 0 ]; then result=1; fi
   fi
+  if [ -n "$lookup_output" ] && ! rm -f "$lookup_output"; then
+    echo "Cleanup failed to remove temporary Docker lookup output $lookup_output" >&2
+    if [ "$result" -eq 0 ]; then result=1; fi
+  fi
   exit "$result"
 }
 trap 'cleanup "$?"' EXIT
@@ -183,12 +205,14 @@ trap 'handle_signal TERM' TERM
 set -m
 
 if [ "$command" = stop ]; then
-  ids="$(run_tracked_command 10 docker container ls -aq --no-trunc --filter "name=^/${name//./[.]}$" \
-    --filter "label=$owner_label=$root" --filter "label=$mode_label=start")"
-  if [ -n "$ids" ]; then
+  lookup_status=0
+  capture_tracked_output 10 docker container ls -aq --no-trunc --filter "name=^/${name//./[.]}$" \
+    --filter "label=$owner_label=$root" --filter "label=$mode_label=start" || lookup_status=$?
+  if [ "$lookup_status" -ne 0 ]; then exit "$lookup_status"; fi
+  if [ -n "$lookup_results" ]; then
     while IFS= read -r id; do
       [ -z "$id" ] || run_tracked_command 10 docker container rm -fv "$id"
-    done <<<"$ids"
+    done <<<"$lookup_results"
   fi
   exit 0
 fi
