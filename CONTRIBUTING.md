@@ -40,7 +40,7 @@ Run the repository scripts, not the bare tools. They carry the flags used by CI.
 | `pnpm format:check`  | Checks formatting on tracked files                                   |
 | `pnpm lint`          | Runs ESLint with the AdonisJS config (`--max-warnings 0`)            |
 | `pnpm typecheck`     | Runs TypeScript without emitting                                     |
-| `pnpm quick:test`    | Runs the Japa suite against SQLite                                   |
+| `pnpm quick:test`    | Runs the Japa suite against SQLite by default                        |
 | `pnpm test`          | Runs `pnpm lint` and `pnpm quick:test` with coverage thresholds      |
 | `pnpm check:changed` | Runs format, lint, typecheck and the tests selected by your changes  |
 | `pnpm build`         | Runs `pnpm lint`, compiles to `build/`, emits types and copies stubs |
@@ -69,7 +69,9 @@ the test runner and coverage thresholds still apply. Set `DB_PORT` (default `554
 For repeated runs, use `pnpm pg:start`, then `DB_CLIENT=pg DB_PORT=55434 pnpm quick:test`,
 and finish with `pnpm pg:stop`. When connecting to an existing PostgreSQL test
 database, set `DB_CLIENT=pg`, `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and
-`DB_DATABASE`. The test role needs permission to create schemas. SQLite remains the default.
+`DB_DATABASE`. The test role needs permission to create schemas. `pnpm check:changed` skips
+PostgreSQL-only specs unless `DB_CLIENT=pg` is set with a reachable database. SQLite remains the
+default.
 
 ## Code layout
 

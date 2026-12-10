@@ -1,4 +1,8 @@
+import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { readdir, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
+import { join } from 'node:path'
 import { MigrationRunner } from '@adonisjs/lucid/migration'
 import { test } from '@japa/runner'
 import { bootFixture, readCallResult, testDatabaseClient } from './helpers.ts'
@@ -8,6 +12,75 @@ const request = {
   operation: 'transfer-ownership',
   scope: 'company-1',
   intent: { toUserId: 'u2' },
+}
+
+const epochColumns = ['verified_at', 'issued_at', 'expires_at', 'consumed_at'] as const
+const pg = createRequire(import.meta.url)('pg') as {
+  Client: new (config: Record<string, unknown>) => {
+    connect(): Promise<void>
+    query(sql: string, values: unknown[]): Promise<{ rows: unknown[] }>
+    end(): Promise<void>
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  return Promise.race([
+    promise,
+    new Promise<T>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), timeoutMs)
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
+}
+
+async function waitForBlockedDeletes(
+  db: Awaited<ReturnType<typeof bootFixture>>['db'],
+  lockPid: number
+) {
+  const deadline = Date.now() + 3_000
+  let blocked: { pruning: boolean; issuing: boolean } | undefined
+  while (Date.now() < deadline) {
+    const { rows } = await db.rawQuery(
+      `WITH pruning AS (
+        SELECT pid FROM pg_stat_activity
+        WHERE datname = current_database()
+          AND query LIKE 'delete from "password_confirmations"%'
+          AND query LIKE '%"expires_at" <=%'
+          AND query NOT LIKE '%"account_session_id"%'
+          AND ? = ANY(pg_blocking_pids(pid))
+      )
+      SELECT
+        EXISTS (SELECT 1 FROM pruning) AS pruning,
+        EXISTS (
+          SELECT 1 FROM pg_stat_activity
+          WHERE datname = current_database()
+          AND query LIKE 'delete from "password_confirmations"%'
+          AND query LIKE '%"account_session_id"%'
+          AND (
+            ? = ANY(pg_blocking_pids(pid))
+            OR EXISTS (
+              SELECT 1 FROM pruning
+              WHERE pid = ANY(pg_blocking_pids(pg_stat_activity.pid))
+            )
+          )
+        ) AS issuing`,
+      [lockPid, lockPid]
+    )
+    blocked = { pruning: rows[0].pruning === true, issuing: rows[0].issuing === true }
+    if (blocked.pruning && blocked.issuing) return blocked
+    await delay(20)
+  }
+  const { rows: activeRows } = await db.rawQuery(
+    `SELECT pid, query, pg_blocking_pids(pid) AS blockers
+     FROM pg_stat_activity
+     WHERE datname = current_database() AND state = 'active'
+       AND query ILIKE '%password_confirmations%'`
+  )
+  throw new Error(
+    `Timed out waiting for PostgreSQL delete blockers (prune=${blocked?.pruning}, issue=${blocked?.issuing}): ${JSON.stringify(activeRows)}`
+  )
 }
 
 test('PostgreSQL migrates the confirmation table and enforces its session cascade and bigint timestamps', async ({
@@ -36,7 +109,7 @@ test('PostgreSQL migrates the confirmation table and enforces its session cascad
     .from('information_schema.columns')
     .whereRaw('table_schema = current_schema()')
     .whereIn('table_name', ['account_sessions', 'password_confirmations'])
-    .whereIn('column_name', ['id', 'account_session_id'])
+    .whereIn('column_name', ['id', 'account_session_id', ...epochColumns])
     .select('table_name', 'column_name', 'data_type')
   const sessionId = columns.find(
     (column) => column.table_name === 'account_sessions' && column.column_name === 'id'
@@ -44,17 +117,45 @@ test('PostgreSQL migrates the confirmation table and enforces its session cascad
   const reference = columns.find((column) => column.column_name === 'account_session_id')
   assert.isString(sessionId?.data_type)
   assert.equal(reference?.data_type, sessionId?.data_type)
-  const indexes = await db
-    .from('pg_indexes')
-    .whereRaw('schemaname = current_schema()')
-    .where('tablename', 'password_confirmations')
-    .select('indexname')
-  assert.includeMembers(
-    indexes.map((index) => index.indexname),
-    ['user_id', 'account_session_id', 'expires_at', 'consumed_at'].map(
-      (column) => `password_confirmations_${column}_index`
-    )
+  assert.deepEqual(
+    columns
+      .filter((column) => column.table_name === 'password_confirmations')
+      .map((column) => [column.column_name, column.data_type])
+      .filter(([name]) => epochColumns.includes(name as (typeof epochColumns)[number]))
+      .sort(([left], [right]) => String(left).localeCompare(String(right))),
+    [...epochColumns]
+      .sort((left, right) => left.localeCompare(right))
+      .map((column) => [column, 'bigint'])
   )
+  const { rows: indexRows } = await db.rawQuery(
+    `SELECT index_class.relname AS indexname,
+            attribute.attname AS key_column,
+            key.ordinality
+     FROM pg_catalog.pg_index AS index_info
+     JOIN pg_catalog.pg_class AS table_class ON table_class.oid = index_info.indrelid
+     JOIN pg_catalog.pg_class AS index_class ON index_class.oid = index_info.indexrelid
+     JOIN pg_catalog.pg_namespace AS table_schema ON table_schema.oid = table_class.relnamespace
+     JOIN LATERAL unnest(index_info.indkey) WITH ORDINALITY AS key(attnum, ordinality)
+       ON key.ordinality <= index_info.indnkeyatts
+     JOIN pg_catalog.pg_attribute AS attribute
+       ON attribute.attrelid = index_info.indrelid AND attribute.attnum = key.attnum
+     WHERE table_schema.nspname = current_schema()
+       AND table_class.relname = 'password_confirmations'
+     ORDER BY index_class.relname, key.ordinality`
+  )
+  const indexes = indexRows as Array<{ indexname: string; key_column: string }>
+  const expectedIndexes = {
+    password_confirmations_user_id_index: ['user_id'],
+    password_confirmations_account_session_id_index: ['account_session_id'],
+    password_confirmations_expires_at_index: ['expires_at'],
+    password_confirmations_consumed_at_index: ['consumed_at'],
+  }
+  for (const [indexname, keyColumns] of Object.entries(expectedIndexes)) {
+    assert.deepEqual(
+      indexes.filter((index) => index.indexname === indexname).map((index) => index.key_column),
+      keyColumns
+    )
+  }
 
   clock.now++
   await service.withConfirmation(input, { ...request, confirmationId }, async () => {})
@@ -73,6 +174,52 @@ test('PostgreSQL migrates the confirmation table and enforces its session cascad
   await migrate.run()
   if (migrate.error) throw migrate.error
   assert.isTrue(await db.connection().schema.hasTable('password_confirmations'))
+})
+  .skip(testDatabaseClient !== 'pg')
+  .timeout(30_000)
+
+test('fixture acquisition removes its PostgreSQL schema and temporary app root after migration failure', async ({
+  assert,
+}) => {
+  let root = ''
+  await assert.rejects(() =>
+    bootFixture({
+      prepareMigrations: async (appRoot) => {
+        root = appRoot
+        await writeFile(
+          join(appRoot, 'database/migrations/9999999999999_fail_fixture.ts'),
+          `import { BaseSchema } from '@adonisjs/lucid/schema'
+export default class extends BaseSchema {
+  async up() { throw new Error('injected fixture migration failure') }
+}`
+        )
+      },
+    })
+  )
+  assert.isNotEmpty(root)
+  const schema = 'test_' + createHash('sha256').update(root).digest('hex').slice(0, 32)
+  const client = new pg.Client({
+    host: process.env.DB_HOST ?? '127.0.0.1',
+    port: Number(process.env.DB_PORT ?? 5432),
+    user: process.env.DB_USER ?? 'package_test',
+    password: process.env.DB_PASSWORD ?? 'package_test',
+    database: process.env.DB_DATABASE ?? 'package_test',
+  })
+  await client.connect()
+  try {
+    const result = await client.query('SELECT 1 FROM pg_namespace WHERE nspname = $1', [schema])
+    assert.lengthOf(result.rows, 0)
+  } finally {
+    await client.end()
+  }
+  await readdir(root).then(
+    () => {
+      throw new Error('Temporary fixture root remains after failed acquisition.')
+    },
+    (error: NodeJS.ErrnoException) => {
+      assert.equal(error.code, 'ENOENT')
+    }
+  )
 })
   .skip(testDatabaseClient !== 'pg')
   .timeout(30_000)
@@ -109,7 +256,11 @@ test('PostgreSQL commits exactly one of two overlapping protected spends', async
   let second: Promise<string> | undefined
   try {
     const firstPid = await Promise.race([
-      firstInside.promise,
+      withTimeout(
+        firstInside.promise,
+        3_000,
+        'Timed out waiting for the first spend to hold the account lock'
+      ),
       first.then((code) => {
         throw new Error(`First spend completed before holding the account lock: ${code}`)
       }),
@@ -168,14 +319,9 @@ test('PostgreSQL issuance and prune can contend for an expired confirmation', as
   clock.now = expired.expiresAt
 
   const lock = await db.transaction()
-  const client = db.connection().getWriteClient()
-  const pruning = Promise.withResolvers<string>()
-  const issuing = Promise.withResolvers<string>()
-  const observeDelete = ({ sql }: { sql: string }) => {
-    if (!sql.startsWith('delete from "password_confirmations"')) return
-    if (sql.includes('"account_session_id"')) issuing.resolve('issuing')
-    else if (sql.includes('"expires_at" <=')) pruning.resolve('pruning')
-  }
+  const { rows: lockRows } = await lock.rawQuery('SELECT pg_backend_pid() AS pid')
+  const lockPid = Number(lockRows[0].pid)
+  assert.isAbove(lockPid, 0)
   let prune: ReturnType<typeof service.prune> | undefined
   let issue: ReturnType<typeof service.confirmPassword> | undefined
   try {
@@ -184,16 +330,12 @@ test('PostgreSQL issuance and prune can contend for an expired confirmation', as
       .where('id', expired.confirmationId)
       .forUpdate()
       .firstOrFail()
-    client.on('query', observeDelete)
     prune = service.prune()
     issue = service.confirmPassword(input, command)
-    assert.deepEqual(
-      await Promise.race([Promise.all([pruning.promise, issuing.promise]), prune, issue]),
-      ['pruning', 'issuing']
-    )
+    const blocked = await waitForBlockedDeletes(db, lockPid)
+    assert.deepEqual(blocked, { pruning: true, issuing: true })
     await lock.commit()
   } finally {
-    client.off('query', observeDelete)
     if (!lock.isCompleted) await lock.rollback()
     await Promise.allSettled([prune, issue])
   }
@@ -201,13 +343,14 @@ test('PostgreSQL issuance and prune can contend for an expired confirmation', as
   const removed = await prune
   const fresh = await issue
   assert.include([0, 1], removed)
-  assert.isString(fresh?.confirmationId)
+  if (!fresh) throw new Error('Issuance did not return a confirmation.')
+  assert.isString(fresh.confirmationId)
   assert.deepEqual(await db.from('password_confirmations').select('id'), [
-    { id: fresh!.confirmationId },
+    { id: fresh.confirmationId },
   ])
   await service.withConfirmation(
     input,
-    { ...request, confirmationId: fresh!.confirmationId },
+    { ...request, confirmationId: fresh.confirmationId },
     async () => {}
   )
   assert.strictEqual(await service.prune(), 1)

@@ -34,6 +34,72 @@ test('a changed spec runs on its own and requires executed tests', ({ assert }) 
   })
 })
 
+test('a PostgreSQL-only spec requires a configured database and reports its own executed tests', ({
+  assert,
+}) => {
+  const changes = makeChangedPaths('tests/postgres.spec.ts')
+  const defaultPlan = planChangedChecks(changes)
+  assert.deepInclude(defaultPlan, {
+    label: 'tests',
+    skip: 'no SQLite test files changed',
+  })
+  assert.deepInclude(defaultPlan, {
+    label: 'PostgreSQL tests',
+    skip: 'set DB_CLIENT=pg and database connection settings, then run pnpm check:changed',
+  })
+
+  const postgresCheck = planChangedChecks(changes, { postgres: true }).find(
+    (step) => step.label === 'PostgreSQL tests'
+  )
+  assert.deepInclude(postgresCheck, {
+    command: ['pnpm', 'quick:test', '--files=tests/postgres.spec.ts'],
+    env: { DB_CLIENT: 'pg' },
+    countsTests: true,
+    requiresTests: true,
+  })
+})
+
+test('mixed database specs run the SQLite and PostgreSQL cases separately', ({ assert }) => {
+  const plan = planChangedChecks(
+    makeChangedPaths('tests/password_confirmations.spec.ts', 'tests/postgres.spec.ts'),
+    { postgres: true }
+  )
+  assert.deepInclude(plan, {
+    label: 'tests',
+    command: ['pnpm', 'quick:test', '--files=tests/password_confirmations.spec.ts'],
+    countsTests: true,
+    requiresTests: true,
+  })
+  assert.deepInclude(plan, {
+    label: 'PostgreSQL tests',
+    command: ['pnpm', 'quick:test', '--files=tests/postgres.spec.ts'],
+    env: { DB_CLIENT: 'pg' },
+    countsTests: true,
+    requiresTests: true,
+  })
+})
+
+test('PostgreSQL specs remain separately selected when other changes require the full SQLite suite', ({
+  assert,
+}) => {
+  const plan = planChangedChecks(makeChangedPaths('tests/postgres.spec.ts', 'tests/helpers.ts'), {
+    postgres: true,
+  })
+  assert.deepInclude(plan, {
+    label: 'tests',
+    command: ['pnpm', 'quick:test'],
+    countsTests: true,
+    requiresTests: true,
+  })
+  assert.deepInclude(plan, {
+    label: 'PostgreSQL tests',
+    command: ['pnpm', 'quick:test', '--files=tests/postgres.spec.ts'],
+    env: { DB_CLIENT: 'pg' },
+    countsTests: true,
+    requiresTests: true,
+  })
+})
+
 test('package source and manifests run the suite and build', ({ assert }) => {
   for (const path of ['src/password_confirmations.ts', 'package.json', 'pnpm-lock.yaml']) {
     const commands = listRunnableSteps(

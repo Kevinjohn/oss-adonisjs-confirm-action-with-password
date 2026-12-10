@@ -8,6 +8,8 @@ export interface ChangedFile {
 export interface ChangedCheckStep {
   label: string
   command: string[]
+  /** Environment overrides for checks that need a specific runtime backend. */
+  env?: Record<string, string>
   /** Report the number of tests the step executed. */
   countsTests?: boolean
   /** Fail when the step executes no tests: its file filter is wrong. */
@@ -33,6 +35,7 @@ const formatterInputs = [
 ]
 
 const isSpec = (path: string) => /^tests\/.+\.spec\.ts$/.test(path)
+const isPostgresSpec = (path: string) => path === 'tests/postgres.spec.ts'
 const isTypeScript = (path: string) => /\.[cm]?tsx?$/.test(path)
 const isEslintIgnored = (path: string) => /^(tests\/fixtures|tmp)\//.test(path)
 const isLintable = (path: string) =>
@@ -59,17 +62,21 @@ function isOutsidePackage(path: string): boolean {
 export interface PlanOptions {
   /** Leave out whole suites and builds: one shared run covers them for a batch. */
   static?: boolean
+  /** Run PostgreSQL-only specs against an already configured PostgreSQL database. */
+  postgres?: boolean
 }
 
 /** Map the changed files to the repository scripts that check them. */
 export function planChangedChecks(
   changes: ChangedFile[],
-  { static: staticOnly = false }: PlanOptions = {}
+  { static: staticOnly = false, postgres = false }: PlanOptions = {}
 ): PlannedCheckStep[] {
   const paths = changes.map((change) => change.path)
   const present = changes.filter((change) => !change.deleted).map((change) => change.path)
   const formattable = present.filter((path) => path !== 'pnpm-lock.yaml')
   const specs = present.filter(isSpec)
+  const postgresSpecs = specs.filter(isPostgresSpec)
+  const sqliteSpecs = specs.filter((path) => !isPostgresSpec(path))
   const shouldRunFullSuite = specs.length < changes.length
   const packageChanged = paths.some((path) => !isOutsidePackage(path))
   const documentationChanged = paths.some(isDocumentationInput)
@@ -94,12 +101,28 @@ export function planChangedChecks(
       ? { label, skip: `--static leaves out ${command.join(' ')}` }
       : buildCheckStep(when, reason, label, command, stepOptions)
   const specsOnly = buildCheckStep(
-    specs.length > 0,
-    changes.length > 0 ? 'no test files changed' : 'no files changed',
+    sqliteSpecs.length > 0,
+    specs.length > 0
+      ? 'no SQLite test files changed'
+      : changes.length > 0
+        ? 'no test files changed'
+        : 'no files changed',
     'tests',
-    ['pnpm', 'quick:test', ...specs.map((path) => `--files=${path}`)],
+    ['pnpm', 'quick:test', ...sqliteSpecs.map((path) => `--files=${path}`)],
     { countsTests: true, requiresTests: true }
   )
+  const postgresCheck = buildCheckStep(
+    postgresSpecs.length > 0 && postgres && !staticOnly,
+    staticOnly
+      ? '--static leaves out PostgreSQL tests'
+      : postgresSpecs.length === 0
+        ? 'no PostgreSQL-only test files changed'
+        : 'set DB_CLIENT=pg and database connection settings, then run pnpm check:changed',
+    'PostgreSQL tests',
+    ['pnpm', 'quick:test', ...postgresSpecs.map((path) => `--files=${path}`)],
+    { env: { DB_CLIENT: 'pg' }, countsTests: true, requiresTests: true }
+  )
+  const postgresStep = postgresSpecs.length > 0 ? [postgresCheck] : []
 
   return [
     formatAll
@@ -132,9 +155,13 @@ export function planChangedChecks(
       'docs:check',
     ]),
     ...(!shouldRunFullSuite
-      ? [specsOnly]
+      ? [specsOnly, ...postgresStep]
       : staticOnly
-        ? [{ label: 'test suite', skip: '--static leaves out pnpm quick:test' }, specsOnly]
+        ? [
+            { label: 'test suite', skip: '--static leaves out pnpm quick:test' },
+            specsOnly,
+            ...postgresStep,
+          ]
         : [
             {
               label: 'tests',
@@ -142,6 +169,7 @@ export function planChangedChecks(
               countsTests: true,
               requiresTests: true,
             },
+            ...postgresStep,
           ]),
     buildSuiteStep(packageChanged, 'no package source changed', 'build', ['pnpm', 'build']),
     buildSuiteStep(documentationChanged, 'no documentation inputs changed', 'docs:build', [

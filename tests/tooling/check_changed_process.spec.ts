@@ -13,17 +13,19 @@ import {
   waitForPid,
 } from '../helpers/child_process.ts'
 import { fileURLToPath } from 'node:url'
+import './pg_script.ts'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const runnerPath = path.join(repoRoot, 'bin/check_changed.ts')
 const plannerPath = path.join(repoRoot, 'bin/check_changed_plan.ts')
 
 /** The shim logs each step's arguments without the `pnpm` prefix, one step per line. */
-const laterSteps = /^(lint|typecheck)$/m
+const laterSteps = /^(lint|typecheck) DB_CLIENT=/m
 
 type FixtureOptions = {
   command?: 'normal' | 'hang' | 'missing'
   hook?: 'record-term' | 'fail-reap'
+  postgresOnly?: boolean
 }
 
 type Fixture = {
@@ -65,23 +67,30 @@ async function makeCheckProcessFixture(options: FixtureOptions = {}): Promise<Fi
   runGit(['add', '.'])
   runGit(['commit', '-qm', 'fixture baseline'])
   const base = execFileSync(git, ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
-  await writeFile(path.join(root, 'src-trigger.ts'), 'export const changed = true\n')
-  runGit(['add', 'src-trigger.ts'])
-  runGit(['commit', '-qm', 'select static checks'])
+  if (options.postgresOnly) {
+    await mkdir(path.join(root, 'tests'), { recursive: true })
+    await writeFile(path.join(root, 'tests/postgres.spec.ts'), 'export {}\n')
+  } else {
+    await writeFile(path.join(root, 'src-trigger.ts'), 'export const changed = true\n')
+    runGit(['add', 'src-trigger.ts'])
+    runGit(['commit', '-qm', 'select static checks'])
+  }
   const log = path.join(directory, 'commands.log')
   const ready = path.join(directory, 'descendant.pid')
   const termSent = path.join(directory, 'term-sent')
   await writeFile(log, '')
 
-  await writeFile(
-    path.join(root, 'worker.js'),
-    `import { rename, writeFile } from 'node:fs/promises'\nprocess.on('SIGTERM', () => {})\nawait writeFile(${JSON.stringify(ready + '.tmp')}, String(process.pid))\nawait rename(${JSON.stringify(ready + '.tmp')}, ${JSON.stringify(ready)})\nsetInterval(() => {}, 1000)\n`
-  )
+  if (!options.postgresOnly) {
+    await writeFile(
+      path.join(root, 'worker.js'),
+      `import { rename, writeFile } from 'node:fs/promises'\nprocess.on('SIGTERM', () => {})\nawait writeFile(${JSON.stringify(ready + '.tmp')}, String(process.pid))\nawait rename(${JSON.stringify(ready + '.tmp')}, ${JSON.stringify(ready)})\nsetInterval(() => {}, 1000)\n`
+    )
+  }
   if (options.command !== 'missing') {
     const commandPath = path.join(bin, 'pnpm')
     await writeFile(
       commandPath,
-      `#!${process.execPath}\nimport { spawn } from 'node:child_process'\nimport { readFile, writeFile } from 'node:fs/promises'\nconst commandArguments = process.argv.slice(2)\nawait writeFile(${JSON.stringify(log)}, (await readFile(${JSON.stringify(log)}, 'utf8')) + commandArguments.join(' ') + '\\n')\nif (process.env.CHECK_CHANGED_FLOOD && commandArguments[0] === 'exec') {\n  const line = 'x'.repeat(1023) + '\\n'\n  const block = line.repeat(1024)\n  for (let mib = 0; mib < Number(process.env.CHECK_CHANGED_FLOOD); mib++) {\n    if (!process.stdout.write(block)) await new Promise((resolve) => process.stdout.once('drain', resolve))\n  }\n}\nif (process.env.CHECK_CHANGED_HANG === '1') {\n  spawn(process.execPath, ['worker.js'], { cwd: process.cwd(), stdio: 'ignore' })\n  for (let attempt = 0; attempt < 250; attempt++) {\n    if (await readFile(${JSON.stringify(ready)}, 'utf8').catch(() => '')) break\n    await new Promise((resolve) => setTimeout(resolve, 20))\n  }\n  setInterval(() => {}, 1000)\n}\n`,
+      `#!${process.execPath}\nimport { spawn } from 'node:child_process'\nimport { readFile, writeFile } from 'node:fs/promises'\nconst commandArguments = process.argv.slice(2)\nif (commandArguments[0] === 'quick:test') console.log('Tests  3 passed (3)')\nawait writeFile(${JSON.stringify(log)}, (await readFile(${JSON.stringify(log)}, 'utf8')) + commandArguments.join(' ') + ' DB_CLIENT=' + (process.env.DB_CLIENT ?? '') + '\\n')\nif (process.env.CHECK_CHANGED_FLOOD && commandArguments[0] === 'exec') {\n  const line = 'x'.repeat(1023) + '\\n'\n  const block = line.repeat(1024)\n  for (let mib = 0; mib < Number(process.env.CHECK_CHANGED_FLOOD); mib++) {\n    if (!process.stdout.write(block)) await new Promise((resolve) => process.stdout.once('drain', resolve))\n  }\n}\nif (process.env.CHECK_CHANGED_HANG === '1') {\n  spawn(process.execPath, ['worker.js'], { cwd: process.cwd(), stdio: 'ignore' })\n  for (let attempt = 0; attempt < 250; attempt++) {\n    if (await readFile(${JSON.stringify(ready)}, 'utf8').catch(() => '')) break\n    await new Promise((resolve) => setTimeout(resolve, 20))\n  }\n  setInterval(() => {}, 1000)\n}\n`,
       { mode: 0o755 }
     )
   }
@@ -103,6 +112,7 @@ async function makeCheckProcessFixture(options: FixtureOptions = {}): Promise<Fi
   }
   delete environment.CHECK_CHANGED_HANG
   delete environment.CHECK_CHANGED_FLOOD
+  if (options.postgresOnly) delete environment.DB_CLIENT
   if (options.command === 'hang') environment.CHECK_CHANGED_HANG = '1'
   if (options.hook) {
     environment.NODE_OPTIONS =
@@ -114,14 +124,15 @@ async function makeCheckProcessFixture(options: FixtureOptions = {}): Promise<Fi
 /** Start the runner in its own process group and own it, and anything it starts, from now on. */
 function launch(
   fixture: Fixture,
-  cleanup: (callback: () => void | Promise<void>) => void
+  cleanup: (callback: () => void | Promise<void>) => void,
+  staticOnly = true
 ): ChildProcess {
   const child = spawn(
     process.execPath,
     [
       '--import=@poppinss/ts-exec',
       path.join(fixture.root, 'bin/check_changed.ts'),
-      '--static',
+      ...(staticOnly ? ['--static'] : []),
       fixture.base,
     ],
     {
@@ -138,6 +149,33 @@ function launch(
   })
   return child
 }
+
+test('a changed PostgreSQL-only spec reports the manual requirement or runs with DB_CLIENT=pg', async ({
+  cleanup,
+  assert: japaAssert,
+}) => {
+  const fixture = await makeCheckProcessFixture({ postgresOnly: true })
+  cleanup(() => rm(fixture.directory, { recursive: true, force: true }))
+
+  const skippedChild = launch(fixture, cleanup, false)
+  const skippedOutput = await captureChildOutput(skippedChild)
+  const skipped = await collectExit(skippedChild, skippedOutput)
+  japaAssert.equal(skipped.code, 0, skipped.text)
+  japaAssert.match(skipped.text, /skip PostgreSQL tests .*set DB_CLIENT=pg/)
+  japaAssert.notMatch(await readFile(fixture.log, 'utf8'), /quick:test/)
+
+  await writeFile(fixture.log, '')
+  fixture.environment.DB_CLIENT = 'pg'
+  const postgresChild = launch(fixture, cleanup, false)
+  const postgresOutput = await captureChildOutput(postgresChild)
+  const postgres = await collectExit(postgresChild, postgresOutput)
+  japaAssert.equal(postgres.code, 0, postgres.text)
+  japaAssert.match(postgres.text, /pass PostgreSQL tests \(3 tests\)/)
+  japaAssert.match(
+    await readFile(fixture.log, 'utf8'),
+    /quick:test --files=tests\/postgres\.spec\.ts DB_CLIENT=pg/
+  )
+}).timeout(30_000)
 
 /**
  * Wait for the hanging step's worker and own it. The runner starts each step in a process group
