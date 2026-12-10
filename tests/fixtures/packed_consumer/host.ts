@@ -1,7 +1,9 @@
 // This is copied into an isolated host and typechecked against the installed release candidate.
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { access, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ListLoader } from '@adonisjs/core/ace'
 import Configure from '@adonisjs/core/commands/configure'
@@ -31,8 +33,10 @@ import type {
 type IsAny<T> = 0 extends 1 & T ? true : false
 type AssertFalse<T extends false> = T
 
-const [name, version, compiler] = process.argv.slice(2)
+const [name, version, compiler, phase] = process.argv.slice(2)
+assert.ok(phase === 'configure' || phase === 'runtime', 'consumer phase is required')
 const root = import.meta.dirname
+const appRoot = new URL('./', import.meta.url)
 const withinHost = `${await realpath(join(root, 'node_modules'))}${sep}`
 // Check real paths, not merely symlink spellings, before exercising the installed package.
 for (const specifier of [
@@ -41,7 +45,6 @@ for (const specifier of [
   `${name}/password_confirmations_provider`,
   `${name}/services/main`,
   '@adonisjs/core',
-  '@adonisjs/assembler',
   '@adonisjs/lucid',
   '@adonisjs/session',
   '@adonisjs/limiter',
@@ -65,6 +68,17 @@ assert.equal(
   JSON.parse(await readFile(join(root, 'node_modules/typescript/package.json'), 'utf8')).version,
   compiler
 )
+if (phase === 'runtime') {
+  assert.throws(
+    () => import.meta.resolve('@adonisjs/assembler'),
+    (error: NodeJS.ErrnoException) => error.code === 'ERR_MODULE_NOT_FOUND'
+  )
+  const installedPackage = await realpath(join(root, 'node_modules', name))
+  assert.throws(
+    () => createRequire(join(installedPackage, 'package.json')).resolve('@adonisjs/assembler'),
+    (error: NodeJS.ErrnoException) => error.code === 'MODULE_NOT_FOUND'
+  )
+}
 const main = await import(name)
 await import(`${name}/types`)
 await import(`${name}/password_confirmations_provider`)
@@ -85,23 +99,24 @@ for (const stub of [
 }
 assert.equal(errors.E_PASSWORD_CONFIRMATION_REQUIRED, PasswordConfirmationRequiredException)
 
-await mkdir(join(root, 'database/migrations'), { recursive: true })
-await mkdir(join(root, 'start'))
-await writeFile(
-  join(root, 'start/kernel.ts'),
-  `import server from '@adonisjs/core/services/server'\nserver.use([() => import('@adonisjs/core/bodyparser_middleware')])\n`
-)
-await writeFile(
-  join(root, 'adonisrc.ts'),
-  `import { defineConfig } from '@adonisjs/core/app'\nexport default defineConfig({ providers: [], commands: [] })\n`
-)
-await writeFile(
-  join(root, 'start/env.ts'),
-  `import { Env } from '@adonisjs/core/env'\nexport default await Env.create(new URL('../', import.meta.url), {})\n`
-)
-await writeFile(
-  join(root, 'database/migrations/0000000000000_create_users_table.ts'),
-  `import { BaseSchema } from '@adonisjs/lucid/schema'
+if (phase === 'configure') {
+  await mkdir(join(root, 'database/migrations'), { recursive: true })
+  await mkdir(join(root, 'start'))
+  await writeFile(
+    join(root, 'start/kernel.ts'),
+    `import server from '@adonisjs/core/services/server'\nserver.use([() => import('@adonisjs/core/bodyparser_middleware')])\n`
+  )
+  await writeFile(
+    join(root, 'adonisrc.ts'),
+    `import { defineConfig } from '@adonisjs/core/app'\nexport default defineConfig({ providers: [], commands: [] })\n`
+  )
+  await writeFile(
+    join(root, 'start/env.ts'),
+    `import { Env } from '@adonisjs/core/env'\nexport default await Env.create(new URL('../', import.meta.url), {})\n`
+  )
+  await writeFile(
+    join(root, 'database/migrations/0000000000000_create_users_table.ts'),
+    `import { BaseSchema } from '@adonisjs/lucid/schema'
 export default class extends BaseSchema {
   async up() {
     this.schema.createTable('users', (table) => {
@@ -113,55 +128,80 @@ export default class extends BaseSchema {
   }
 }
 `
-)
-const appRoot = new URL('./', import.meta.url)
-const ignitor = new IgnitorFactory()
-  .withCoreProviders()
-  .withCoreConfig()
-  .merge({
-    rcFileContents: { providers: [], commands: [async () => new ListLoader([Configure])] },
-  })
-  .create(appRoot, { importer: (specifier) => import(specifier) })
-const configDir = join(root, 'config')
-const databaseConfig = join(configDir, 'database.json')
-const originalRc = await readFile(join(root, 'adonisrc.ts'), 'utf8')
-await mkdir(configDir)
-await writeFile(
-  databaseConfig,
-  JSON.stringify({
-    connection: 'primary',
-    connections: { primary: { migrations: { paths: ['database/migrations', 'more/migrations'] } } },
-  })
-)
-await ignitor.ace().handle(['configure', name])
-assert.equal(process.exitCode, 1)
-process.exitCode = undefined
-assert.deepEqual(await readdir(configDir), ['database.json'])
-assert.equal(await readFile(join(root, 'adonisrc.ts'), 'utf8'), originalRc)
-assert.deepEqual(await readdir(join(root, 'database/migrations')), [
-  '0000000000000_create_users_table.ts',
-])
-await rm(databaseConfig)
+  )
+  const ignitor = new IgnitorFactory()
+    .withCoreProviders()
+    .withCoreConfig()
+    .merge({
+      rcFileContents: { providers: [], commands: [async () => new ListLoader([Configure])] },
+    })
+    .create(appRoot, { importer: (specifier) => import(specifier) })
+  const configDir = join(root, 'config')
+  const databaseConfig = join(configDir, 'database.json')
+  const originalRc = await readFile(join(root, 'adonisrc.ts'), 'utf8')
+  await mkdir(configDir)
+  await writeFile(
+    databaseConfig,
+    JSON.stringify({
+      connection: 'primary',
+      connections: {
+        primary: { migrations: { paths: ['database/migrations', 'more/migrations'] } },
+      },
+    })
+  )
+  await ignitor.ace().handle(['configure', name])
+  assert.equal(process.exitCode, 1)
+  process.exitCode = undefined
+  assert.deepEqual(await readdir(configDir), ['database.json'])
+  assert.equal(await readFile(join(root, 'adonisrc.ts'), 'utf8'), originalRc)
+  assert.deepEqual(await readdir(join(root, 'database/migrations')), [
+    '0000000000000_create_users_table.ts',
+  ])
+  await rm(databaseConfig)
 
-await ignitor.ace().handle(['configure', '@kevinjohn/adonisjs-account-kit'])
-assert.ok(!process.exitCode, 'Account Kit configure failed')
-const kernel = await readFile(join(root, 'start/kernel.ts'), 'utf8')
-assert.match(kernel, /account-kit\/middleware\/proof_headers[\s\S]*bodyparser_middleware/)
-await ignitor.ace().handle(['configure', name])
-assert.ok(!process.exitCode, 'Password Confirmations configure failed')
-const migrationNames = await readdir(join(root, 'database/migrations'))
-const kitMigration = migrationNames.find((file) =>
-  file.endsWith('_account_kit_create_account_sessions.ts')
-)
-const migration = migrationNames.find((file) =>
-  file.endsWith('_create_password_confirmations_table.ts')
-)
-assert.ok(kitMigration && migration && migration > kitMigration)
-const rc = await readFile(join(root, 'adonisrc.ts'), 'utf8')
-assert.match(rc, /adonisjs-confirm-action-with-password\/password_confirmations_provider/)
+  await ignitor.ace().handle(['configure', '@kevinjohn/adonisjs-account-kit'])
+  assert.ok(!process.exitCode, 'Account Kit configure failed')
+  const kernel = await readFile(join(root, 'start/kernel.ts'), 'utf8')
+  assert.match(kernel, /account-kit\/middleware\/proof_headers[\s\S]*bodyparser_middleware/)
+  await ignitor.ace().handle(['configure', name])
+  assert.ok(!process.exitCode, 'Password Confirmations configure failed')
+  const migrationNames = await readdir(join(root, 'database/migrations'))
+  const kitMigration = migrationNames.find((file) =>
+    file.endsWith('_account_kit_create_account_sessions.ts')
+  )
+  const migration = migrationNames.find((file) =>
+    file.endsWith('_create_password_confirmations_table.ts')
+  )
+  assert.ok(kitMigration && migration && migration > kitMigration)
+  const rc = await readFile(join(root, 'adonisrc.ts'), 'utf8')
+  assert.match(rc, /adonisjs-confirm-action-with-password\/password_confirmations_provider/)
+  process.exit(0)
+}
+
 const { default: generatedRc } = await import('./adonisrc.js')
 const { default: generatedConfig } = await import('./config/password_confirmations.js')
 const mail = captureNotifications()
+const database =
+  process.env.DB_CLIENT === 'pg'
+    ? {
+        client: 'pg',
+        connection: {
+          host: process.env.DB_HOST,
+          port: Number(process.env.DB_PORT),
+          user: process.env.DB_USER,
+          password: process.env.DB_PASSWORD,
+          database: process.env.DB_DATABASE,
+        },
+        ...(process.env.DB_SCHEMA ? { searchPath: [process.env.DB_SCHEMA] } : {}),
+        pool: { min: 0, max: 1 },
+        migrations: { paths: ['database/migrations'] },
+      }
+    : {
+        client: 'better-sqlite3',
+        connection: { filename: join(root, 'db.sqlite3') },
+        useNullAsDefault: true,
+        migrations: { paths: ['database/migrations'] },
+      }
 const app = new IgnitorFactory()
   .withCoreProviders()
   .withCoreConfig()
@@ -175,15 +215,8 @@ const app = new IgnitorFactory()
     },
     config: {
       database: {
-        connection: 'sqlite',
-        connections: {
-          sqlite: {
-            client: 'better-sqlite3',
-            connection: { filename: join(root, 'db.sqlite3') },
-            useNullAsDefault: true,
-            migrations: { paths: ['database/migrations'] },
-          },
-        },
+        connection: 'consumer',
+        connections: { consumer: database },
       },
       limiter: defineLimiterConfig({ default: 'memory', stores: { memory: stores.memory({}) } }),
       account_kit: defineKitConfig({
@@ -191,7 +224,7 @@ const app = new IgnitorFactory()
         enabled: ['sessionManagement'],
         urls: {},
         notify: mail.notify,
-        limiterSecret: 'a'.repeat(40),
+        limiterSecret: randomBytes(40).toString('base64url'),
         registration: { availability: 'closed' },
         authentication: { strategy: 'session', guard: 'web' },
         sessionManagement: {},
@@ -206,7 +239,11 @@ await app.init()
 await app.boot()
 try {
   const db = await app.container.make('lucid.db')
-  const migrator = new MigrationRunner(db, app, { direction: 'up', dryRun: false })
+  const migrator = new MigrationRunner(db, app, {
+    direction: 'up',
+    dryRun: false,
+    disableLocks: process.env.DB_SCHEMA !== undefined,
+  })
   await migrator.run()
   if (migrator.error) throw migrator.error
   const kit = await app.container.make(AccountKit)
@@ -254,7 +291,7 @@ try {
   }
   const legacyDependencies: RootDependencies = dependencies
   assert.ok(new PasswordConfirmations(legacyDependencies) instanceof PasswordConfirmations)
-  const password = 'packed-host-test-password-71'
+  const password = randomBytes(32).toString('base64url')
   const email = 'packed-host@example.test'
   await db
     .table('users')

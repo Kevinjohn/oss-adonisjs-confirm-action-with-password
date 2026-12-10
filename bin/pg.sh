@@ -9,14 +9,25 @@ mode_label=io.kevinjohn.confirm-action-password.mode
 invocation_label=io.kevinjohn.confirm-action-password.invocation
 invocation_id="$$-${RANDOM}-${RANDOM}"
 command="${1:-}"
+consumer_lifecycle=false
 
 fail() { echo "$*" >&2; exit 1; }
 
 case "$command" in
   start|stop) [ "$#" -eq 1 ] || fail 'Usage: pg.sh {start|stop|test [arguments]}' ;;
+  consumer)
+    [ "$#" -eq 2 ] || fail 'Usage: pg.sh consumer {start|stop}'
+    command="$2"
+    consumer_lifecycle=true
+    [ "$command" = start ] || [ "$command" = stop ] || fail 'Usage: pg.sh consumer {start|stop}'
+    [[ "${PG_INVOCATION_ID:-}" =~ ^[a-zA-Z0-9._-]+$ ]] || fail 'Consumer commands require an invocation ID'
+    invocation_id="$PG_INVOCATION_ID"
+    ;;
   test) shift ;;
   *) fail 'Usage: pg.sh {start|stop|test [arguments]}' ;;
 esac
+container_mode="$command"
+if [ "$consumer_lifecycle" = true ]; then container_mode=consumer; fi
 [[ "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$ ]] || fail 'PG_CONTAINER_NAME must be a Docker container name'
 cd "$root"
 
@@ -212,6 +223,16 @@ set -m
 
 if [ "$command" = stop ]; then
   lookup_status=0
+  if [ "$consumer_lifecycle" = true ]; then
+    capture_tracked_output 10 docker container ls -aq --no-trunc --filter "label=$owner_label=$root" \
+      --filter "label=$invocation_label=$invocation_id" --filter "label=$mode_label=consumer" || lookup_status=$?
+    if [ "$lookup_status" -ne 0 ]; then exit "$lookup_status"; fi
+    if [ -n "$lookup_results" ]; then
+      while IFS= read -r id; do [ -z "$id" ] || run_tracked_command 10 docker container rm -fv "$id"; done <<<"$lookup_results"
+    fi
+    exit 0
+  fi
+  lookup_status=0
   capture_tracked_output 10 docker container ls -aq --no-trunc --filter "name=^/${name//./[.]}$" \
     --filter "label=$owner_label=$root" --filter "label=$mode_label=start" || lookup_status=$?
   if [ "$lookup_status" -ne 0 ]; then exit "$lookup_status"; fi
@@ -228,7 +249,7 @@ run_tracked_command 15 docker image inspect postgres:16 >/dev/null 2>&1 || inspe
 if [ "$inspect_status" -eq 124 ]; then exit 124; fi
 if [ "$inspect_status" -ne 0 ]; then
   pull_status=0
-  run_tracked_command docker image pull postgres:16 || pull_status=$?
+  run_tracked_command 120 docker image pull postgres:16 || pull_status=$?
   if [ "$pull_status" -ne 0 ]; then exit "$pull_status"; fi
 fi
 
@@ -237,7 +258,7 @@ create_output="$(mktemp "${TMPDIR:-/tmp}/confirm-action-postgres-create.XXXXXX")
 create_status=0
 run_tracked_command 60 docker container create --pull=never --name "$name" \
   --label "$owner_label=$root" --label "$invocation_label=$invocation_id" \
-  --label "$mode_label=$command" --publish "127.0.0.1:$port:5432" \
+  --label "$mode_label=$container_mode" --publish "127.0.0.1:$port:5432" \
   --env POSTGRES_USER=package_test --env POSTGRES_PASSWORD=package_test \
   --env POSTGRES_DB=package_test postgres:16 >"$create_output" || create_status=$?
 if [ "$create_status" -ne 0 ]; then exit "$create_status"; fi

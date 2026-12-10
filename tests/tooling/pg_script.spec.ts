@@ -408,9 +408,13 @@ async function makeFixture(
   return fixture
 }
 
-async function start(fixture: Fixture, mode: 'start' | 'stop' | 'test' = 'test') {
+async function start(
+  fixture: Fixture,
+  mode: 'start' | 'stop' | 'test' | 'consumer-start' | 'consumer-stop' = 'test'
+) {
   fixture.childClosed = false
-  const child = spawn('bash', [runnerPath, mode], {
+  const args = mode.startsWith('consumer-') ? ['consumer', mode.slice('consumer-'.length)] : [mode]
+  const child = spawn('bash', [runnerPath, ...args], {
     cwd: repoRoot,
     detached: true,
     env: fixture.env,
@@ -423,7 +427,10 @@ async function start(fixture: Fixture, mode: 'start' | 'stop' | 'test' = 'test')
   return { child, output }
 }
 
-async function run(fixture: Fixture, mode: 'start' | 'stop' | 'test' = 'test') {
+async function run(
+  fixture: Fixture,
+  mode: 'start' | 'stop' | 'test' | 'consumer-start' | 'consumer-stop' = 'test'
+) {
   const { child, output } = await start(fixture, mode)
   return collectExit(child, output)
 }
@@ -523,6 +530,7 @@ for (const phase of ['start', 'readiness'] as const) {
       waitForStart: phase === 'start',
       waitForReady: phase === 'readiness',
     })
+
     const { child, output } = await start(fixture)
     const started = phase === 'start' ? fixture.startStarted : fixture.readyStarted
     const terminated = phase === 'start' ? fixture.startTerminated : fixture.readyTerminated
@@ -815,3 +823,56 @@ test('does not probe or signal a process group again after observing it absent',
     /ENOENT/
   )
 }).timeout(10_000)
+
+test('ordinary PostgreSQL commands generate their own invocation ID', async ({
+  cleanup,
+  assert,
+}) => {
+  const fixture = await makeFixture(cleanup)
+  fixture.env.PG_INVOCATION_ID = 'inherited-consumer-id'
+  const started = await run(fixture, 'start')
+  const log = await readFile(fixture.dockerLog, 'utf8')
+  assert.equal(started.code, 0, started.text)
+  assert.match(log, /--label io\.kevinjohn\.confirm-action-password\.invocation=\d+-\d+-\d+/)
+  assert.notInclude(log, 'inherited-consumer-id')
+  const stopped = await run(fixture, 'stop')
+  assert.equal(stopped.code, 0, stopped.text)
+})
+
+test('consumer cleanup selects only its invocation owned PostgreSQL container', async ({
+  cleanup,
+  assert,
+}) => {
+  const fixture = await makeFixture(cleanup)
+  fixture.env.PG_INVOCATION_ID = 'winning-invocation'
+  const started = await run(fixture, 'consumer-start')
+  const startedLog = await readFile(fixture.dockerLog, 'utf8')
+  assert.equal(started.code, 0, started.text)
+  assert.match(
+    startedLog,
+    /--label io\.kevinjohn\.confirm-action-password\.invocation=winning-invocation/
+  )
+  assert.ok(await readFile(fixture.created, 'utf8'))
+
+  const manualStop = await run(fixture, 'stop')
+  assert.equal(manualStop.code, 0, manualStop.text)
+  assert.ok(await readFile(fixture.created, 'utf8'), 'manual stop removed a consumer container')
+
+  fixture.env.PG_INVOCATION_ID = 'losing-invocation'
+  const loser = await run(fixture, 'consumer-stop')
+  const afterLoser = await readFile(fixture.dockerLog, 'utf8')
+  assert.equal(loser.code, 0, loser.text)
+  assert.match(
+    afterLoser,
+    /label=io\.kevinjohn\.confirm-action-password\.invocation=losing-invocation/
+  )
+  assert.notMatch(afterLoser, /container rm -fv/)
+  assert.ok(await readFile(fixture.created, 'utf8'), 'loser removed the winner container')
+
+  fixture.env.PG_INVOCATION_ID = 'winning-invocation'
+  const winner = await run(fixture, 'consumer-stop')
+  const afterWinner = await readFile(fixture.dockerLog, 'utf8')
+  assert.equal(winner.code, 0, winner.text)
+  assert.match(afterWinner, /container rm -fv fixture-container/)
+  await assert.rejects(() => readFile(fixture.created, 'utf8'), /ENOENT/)
+})
