@@ -170,18 +170,18 @@ async function makeFixture(
     await writeFile(
       bashEnv,
       `kill() {
-  if [[ "$1" == -0 && "$2" == -- && "$3" == -* ]]; then
+  if [[ "\${1:-}" == -0 && "\${2:-}" == -- && "\${3:-}" == -* ]]; then
     if [[ ! -e "$MOCK_GROUP_PROBE" ]]; then touch "$MOCK_GROUP_PROBE"; return 1; fi
     touch "$MOCK_GROUP_REPROBE"
     return 0
   fi
-  if [[ "$2" == -- && "$3" == -* ]]; then
-    case "$1" in
+  if [[ "\${2:-}" == -- && "\${3:-}" == -* ]]; then
+    case "\${1:-}" in
       -TERM|-KILL) touch "$MOCK_GROUP_SIGNAL"; return 0 ;;
-      *) touch "$MOCK_GROUP_UNEXPECTED"; return 1 ;;
     esac
   fi
-  builtin kill "$@"
+  touch "$MOCK_GROUP_UNEXPECTED"
+  return 1
 }
 `
     )
