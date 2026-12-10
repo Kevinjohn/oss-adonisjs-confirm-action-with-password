@@ -43,7 +43,7 @@ async function installPackedPackage(appRoot: string, archive: string, profile: P
     name: `confirm-action-consumer-${profile}`,
     private: true,
     type: 'module',
-    packageManager: 'pnpm@11.23.0',
+    packageManager: candidateManifest.packageManager,
     dependencies: {
       [packageName]: `file:${archive}`,
       ...Object.fromEntries(
@@ -106,7 +106,7 @@ async function installPackedPackage(appRoot: string, archive: string, profile: P
   })
   assert.equal(
     pnpmVersion.trim(),
-    '11.23.0',
+    candidateManifest.packageManager.split('@').at(-1),
     'The packed consumer must use the package manager version declared by the repository'
   )
   const storeOutput = await runCommand({ command: 'pnpm', args: ['store', 'path'], cwd: repoRoot })
@@ -147,7 +147,11 @@ function consumerLoaderEnvironment(appRoot: string) {
   return environment
 }
 
-async function inspectInstalledPackage(appRoot: string, profile: Profile) {
+async function inspectInstalledPackage(
+  appRoot: string,
+  profile: Profile,
+  phase: 'configure' | 'runtime'
+) {
   const packageRoot = join(appRoot, 'node_modules', packageName)
   const installedPath = await realpath(packageRoot)
   const appModules = await realpath(join(appRoot, 'node_modules'))
@@ -163,6 +167,7 @@ async function inspectInstalledPackage(appRoot: string, profile: Profile) {
   const installedPeers: Record<string, string> = {}
   const packageRequire = createRequire(join(installedPath, 'package.json'))
   for (const [name, range] of Object.entries(peerVersions(profile))) {
+    if (phase === 'runtime' && name === '@adonisjs/assembler') continue
     const peerRoot = join(appRoot, 'node_modules', name)
     const peer = JSON.parse(await readFile(join(peerRoot, 'package.json'), 'utf8'))
     const peerPath = await realpath(peerRoot)
@@ -274,14 +279,14 @@ export async function runConsumerApp(
   const appRoot = join(tempRoot, `${profile}-${database}`)
   await copyFixture(fixtureRoot, appRoot)
   await installPackedPackage(appRoot, archive, profile)
-  const installed = await inspectInstalledPackage(appRoot, profile)
+  const configureInstall = await inspectInstalledPackage(appRoot, profile, 'configure')
   const environment = readConsumerEnvironment(appRoot, database, externalPostgres)
   await verifyExports(appRoot, environment)
   await runConsumerHost(
     appRoot,
     environment,
     candidateManifest.version,
-    installed.peers.typescript,
+    configureInstall.peers.typescript,
     'configure'
   )
   await runCommand({
@@ -298,16 +303,17 @@ export async function runConsumerApp(
     cwd: appRoot,
     environment: consumerLoaderEnvironment(appRoot),
   })
+  const runtimeInstall = await inspectInstalledPackage(appRoot, profile, 'runtime')
   await withPostgresSchema(environment, async (isolatedEnvironment, schema, client) => {
     await runConsumerHost(
       appRoot,
       isolatedEnvironment,
       candidateManifest.version,
-      installed.peers.typescript,
+      runtimeInstall.peers.typescript,
       'runtime'
     )
     if (schema && client) await verifyPostgresMigration(client, schema)
   })
   await typecheckPublicApi(appRoot, environment)
-  return { appRoot, ...installed }
+  return { appRoot, ...runtimeInstall }
 }

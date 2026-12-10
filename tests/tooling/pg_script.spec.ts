@@ -824,6 +824,21 @@ test('does not probe or signal a process group again after observing it absent',
   )
 }).timeout(10_000)
 
+test('ordinary PostgreSQL commands generate their own invocation ID', async ({
+  cleanup,
+  assert,
+}) => {
+  const fixture = await makeFixture(cleanup)
+  fixture.env.PG_INVOCATION_ID = 'inherited-consumer-id'
+  const started = await run(fixture, 'start')
+  const log = await readFile(fixture.dockerLog, 'utf8')
+  assert.equal(started.code, 0, started.text)
+  assert.match(log, /--label io\.kevinjohn\.confirm-action-password\.invocation=\d+-\d+-\d+/)
+  assert.notInclude(log, 'inherited-consumer-id')
+  const stopped = await run(fixture, 'stop')
+  assert.equal(stopped.code, 0, stopped.text)
+})
+
 test('consumer cleanup selects only its invocation owned PostgreSQL container', async ({
   cleanup,
   assert,

@@ -19,7 +19,6 @@ on:
       - 'stubs/**'
       - 'tests/**'
       - bin/test_consumer.ts
-      - bin/test_built_exports.ts
       - 'bin/helpers/consumer/**'
       - bin/test.ts
       - .github/workflows/compat.yml

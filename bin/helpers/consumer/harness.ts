@@ -26,32 +26,16 @@ export function redact(value: unknown, environment: NodeJS.ProcessEnv = process.
 
 const signalExitCodes = { SIGINT: 130, SIGTERM: 143 } as const
 let interruptedBy: keyof typeof signalExitCodes | undefined
-let signalsReceived = 0
-let activeCommand:
-  | {
-      child: ChildProcess
-      cleanup: boolean
-      stopping?: Promise<void>
-      terminationFailure?: unknown
-    }
-  | undefined
+let interruptActiveCommand: (() => void) | undefined
 
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(signal, () => {
-    interruptedBy ??= signal
-    signalsReceived++
-    const active = activeCommand
-    if (active && !active.cleanup) {
-      const terminationGrace =
-        active.child.spawnfile === 'bash' && active.child.spawnargs[0] === 'bin/pg.sh'
-          ? 45_000
-          : 1_000
-      active.stopping ??= stopCommand(active.child, terminationGrace).catch((error: unknown) => {
-        active.terminationFailure = error
-      })
-      if (signalsReceived > 1) signalCommand(active.child, 'SIGKILL')
-    }
-  })
+/** Install process-level interruption handling for the consumer CLI. */
+export function installConsumerSignals() {
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(signal, () => {
+      interruptedBy ??= signal
+      interruptActiveCommand?.()
+    })
+  }
 }
 
 export function interruptionExitCode() {
@@ -105,6 +89,7 @@ type CommandOptions = {
   cwd: string
   environment?: NodeJS.ProcessEnv
   cleanup?: boolean
+  timeoutMs?: number
 }
 
 /** Run one command, keep raw stdout for internal parsing, and redact displayed output. */
@@ -114,6 +99,7 @@ export async function runCommand({
   cwd,
   environment = process.env,
   cleanup = false,
+  timeoutMs = 10 * 60_000,
 }: CommandOptions): Promise<string> {
   const label = redact(`${command} ${args.join(' ')}`, environment)
   if (interruptedBy && !cleanup) throw new Error(`${label} interrupted by ${interruptedBy}`)
@@ -121,11 +107,10 @@ export async function runCommand({
   const child = spawn(command, args, {
     cwd,
     env: environment,
-    detached: true,
+    detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  if (child.pid === undefined) throw new Error(`${label} failed to start`)
-  activeCommand = { child, cleanup }
+  const grace = command === 'bash' && args[0] === 'bin/pg.sh' ? 45_000 : 1_000
   let stdout = ''
   let stderr = ''
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
@@ -134,24 +119,49 @@ export async function runCommand({
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
     stderr += chunk
   })
+  let timedOut = false
   const result = await new Promise<{
     code: number | null
     signal: NodeJS.Signals | null
     error?: Error
+    terminationFailure?: unknown
   }>((resolve) => {
-    child.once('error', (error) => resolve({ code: null, signal: null, error }))
-    child.once('close', (code, signal) => resolve({ code, signal }))
+    let stopping = false
+    const finish = (error?: Error, terminationFailure?: unknown) => {
+      clearTimeout(deadline)
+      if (interruptActiveCommand === stop) interruptActiveCommand = undefined
+      resolve({ code: child.exitCode, signal: child.signalCode, error, terminationFailure })
+    }
+    const stop = () => {
+      if (stopping) return
+      stopping = true
+      const finishStop = (terminationFailure?: unknown) => {
+        child.stdout.destroy()
+        child.stderr.destroy()
+        child.unref()
+        finish(undefined, terminationFailure)
+      }
+      void stopCommand(child, grace).then(() => finishStop(), finishStop)
+    }
+    if (!cleanup) interruptActiveCommand = stop
+    const deadline = setTimeout(() => {
+      timedOut = true
+      stop()
+    }, timeoutMs)
+    child.once('error', (error) => finish(error))
+    child.once('close', () => {
+      if (!stopping) finish()
+    })
   })
-  const completedCommand = activeCommand?.child === child ? activeCommand : undefined
-  await completedCommand?.stopping
-  if (activeCommand === completedCommand) activeCommand = undefined
   const output = stdout + stderr
   if (output) console.log(redact(output, environment).trimEnd())
-  if (completedCommand?.terminationFailure) throw completedCommand.terminationFailure
+  if (result.terminationFailure) throw result.terminationFailure
+  if (timedOut) throw new Error(`${label} exceeded its deadline`)
   if (interruptedBy && !cleanup) throw new Error(`${label} interrupted by ${interruptedBy}`)
   if (result.error || result.code !== 0) {
+    const outcome = result.error ? 'could not start' : (result.code ?? result.signal ?? 'unknown')
     throw new Error(
-      `${label} failed (${result.code ?? result.signal ?? 'could not start'}): ${redact(result.error?.message ?? output.slice(-6000), environment)}`
+      `${label} failed (${outcome}): ${redact(result.error?.message ?? output.slice(-6000), environment)}`
     )
   }
   return stdout

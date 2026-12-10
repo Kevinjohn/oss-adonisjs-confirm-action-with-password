@@ -15,7 +15,12 @@ import { mkdir, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runConsumerApp } from './helpers/consumer/consumer_app.ts'
 import { parseConsumerArguments } from './helpers/consumer/arguments.ts'
-import { interruptionExitCode, redact, runCommand } from './helpers/consumer/harness.ts'
+import {
+  installConsumerSignals,
+  interruptionExitCode,
+  redact,
+  runCommand,
+} from './helpers/consumer/harness.ts'
 import { clusterInUse, managedPostgresInvocation } from './helpers/consumer/managed_postgres.ts'
 import { assertSafeTempRoot, repoRoot } from './helpers/consumer/settings.ts'
 
@@ -37,6 +42,7 @@ async function packCandidate() {
 
 const { profiles, databases } = parseConsumerArguments(process.argv.slice(2))
 const externalPostgres = process.env.CONSUMER_PG_EXTERNAL === '1'
+installConsumerSignals()
 const tempRoot = await mkdtemp(join(tmpdir(), 'adonisjs-confirm-action-consumer-'))
 try {
   await assertSafeTempRoot(tempRoot)
@@ -75,7 +81,7 @@ try {
     }
   }
 } catch (error) {
-  console.error(redact(error instanceof Error ? (error.stack ?? error.message) : error))
+  console.error(redact(error instanceof Error ? error.message : error))
   process.exitCode = 1
 } finally {
   if (postgres.started || (!externalPostgres && databases.includes('pg'))) {
@@ -88,7 +94,7 @@ try {
         cleanup: true,
       })
     } catch (error) {
-      console.error(redact(error instanceof Error ? (error.stack ?? error.message) : error))
+      console.error(redact(error instanceof Error ? error.message : error))
       process.exitCode = 1
     }
   }

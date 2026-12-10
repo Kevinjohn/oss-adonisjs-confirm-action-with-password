@@ -7,7 +7,7 @@ port="${DB_PORT:-55434}"
 owner_label=io.kevinjohn.confirm-action-password.test-root
 mode_label=io.kevinjohn.confirm-action-password.mode
 invocation_label=io.kevinjohn.confirm-action-password.invocation
-invocation_id="${PG_INVOCATION_ID:-$$-${RANDOM}-${RANDOM}}"
+invocation_id="$$-${RANDOM}-${RANDOM}"
 command="${1:-}"
 consumer_lifecycle=false
 
@@ -20,6 +20,8 @@ case "$command" in
     command="$2"
     consumer_lifecycle=true
     [ "$command" = start ] || [ "$command" = stop ] || fail 'Usage: pg.sh consumer {start|stop}'
+    [[ "${PG_INVOCATION_ID:-}" =~ ^[a-zA-Z0-9._-]+$ ]] || fail 'Consumer commands require an invocation ID'
+    invocation_id="$PG_INVOCATION_ID"
     ;;
   test) shift ;;
   *) fail 'Usage: pg.sh {start|stop|test [arguments]}' ;;
