@@ -9,7 +9,7 @@ Step-up password confirmation for sensitive operations in AdonisJS 7 application
 - [Configuration](guide/configuration.md): password storage, authorisation and throttling options.
 - [Errors and operations](guide/operations.md): errors, recovery, pruning, clocks and deployment boundaries.
 - [Public entry points](reference/): package exports and their roles.
-- [API overview](reference/api.md): public entry points and instructions for generating the TypeDoc reference.
+- [API overview](reference/api-overview.md): public entry points and instructions for generating the TypeDoc reference.
 
 ## Project information
 
