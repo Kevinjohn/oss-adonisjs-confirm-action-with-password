@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
+import { Socket } from 'node:net'
 
 type PostgresClient = {
   connect(): Promise<void>
@@ -28,10 +29,11 @@ const pg = createRequire(import.meta.url)('pg') as {
     connectionTimeoutMillis: number
     statement_timeout: number
     query_timeout: number
+    stream: Socket
   }) => PostgresClient
 }
 
-function createPostgresClient(environment: NodeJS.ProcessEnv) {
+function createPostgresClient(environment: NodeJS.ProcessEnv, stream: Socket) {
   assert.ok(environment.DB_DATABASE, 'DB_DATABASE is required for the PostgreSQL consumer gate')
   const managed = environment.CONSUMER_PG_EXTERNAL !== '1'
   const inherited = new Map<string, string | undefined>()
@@ -53,6 +55,7 @@ function createPostgresClient(environment: NodeJS.ProcessEnv) {
       connectionTimeoutMillis: 10_000,
       statement_timeout: 10_000,
       query_timeout: 12_000,
+      stream,
       ...(managed ? { ssl: false, options: '' } : {}),
     })
   } finally {
@@ -69,23 +72,47 @@ function combineFailure(previous: unknown, next: unknown) {
     : next
 }
 
+async function closePostgresClient(client: PostgresClient, stream: Socket) {
+  let deadlineReached = false
+  const timer = setTimeout(() => {
+    deadlineReached = true
+    stream.destroy()
+  }, 5_000)
+  try {
+    await client.end()
+    if (deadlineReached) throw new Error('PostgreSQL connection close exceeded its deadline')
+  } finally {
+    clearTimeout(timer)
+    stream.destroy()
+  }
+}
+
 async function withPostgresClient<T>(
   environment: NodeJS.ProcessEnv,
   action: (client: PostgresClient) => Promise<T>
 ) {
-  const client = createPostgresClient(environment)
+  const stream = new Socket()
+  const client = createPostgresClient(environment, stream)
   let connectionFailure: Error | undefined
   client.on('error', (error) => {
     connectionFailure = error
   })
+  let result!: T
+  let failure: unknown
   try {
     await client.connect()
-    const result = await action(client)
+    result = await action(client)
     if (connectionFailure) throw connectionFailure
-    return result
-  } finally {
-    await client.end()
+  } catch (error) {
+    failure = error
   }
+  try {
+    await closePostgresClient(client, stream)
+  } catch (error) {
+    failure = combineFailure(failure, error)
+  }
+  if (failure) throw failure
+  return result
 }
 
 /** Run one consumer against an empty, disposable PostgreSQL schema. */
@@ -105,6 +132,7 @@ export async function withPostgresSchema<T>(
       const { rows } = await client.query('SHOW server_version_num')
       const major = Math.floor(Number(rows[0].server_version_num) / 10_000)
       assert.equal(major, 16, `The PostgreSQL consumer gate needs PostgreSQL 16; found ${major}`)
+      await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [schema])
       creationAttempted = true
       // The ownership marker commits with CREATE, even if the acknowledgement is lost.
       await client.query(`CREATE SCHEMA "${schema}"; COMMENT ON SCHEMA "${schema}" IS '${owner}'`)
@@ -123,6 +151,8 @@ export async function withPostgresSchema<T>(
   try {
     if (creationAttempted) {
       await withPostgresClient(environment, async (client) => {
+        // The creation session must release its lock before absence can establish cleanup.
+        await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [schema])
         const { rows } = await client.query(
           "SELECT obj_description(oid, 'pg_namespace') AS owner FROM pg_namespace WHERE nspname = $1",
           [schema]
