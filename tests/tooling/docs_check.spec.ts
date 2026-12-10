@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,6 +39,29 @@ test('automatic selection omits deleted Markdown and checks retained links to it
   ])
 })
 
+test('a deleted candidate through an escaping parent still fails containment', async ({
+  assert,
+  cleanup,
+}) => {
+  const checkout = await deletedSourceFixture(cleanup)
+  const outside = await mkdtemp(join(tmpdir(), 'confirm-docs-outside-'))
+  cleanup(() => rm(outside, { recursive: true, force: true }))
+  const parent = join(checkout, 'parent')
+  await mkdir(parent)
+  await writeFile(join(parent, 'page.md'), '# Page\n')
+  execFileSync('git', ['add', '--', 'parent/page.md'], { cwd: checkout })
+  await rm(parent, { recursive: true })
+  await symlink(outside, parent, 'dir')
+
+  assert.deepEqual(await checkDocumentation(checkout), [
+    {
+      file: 'parent/page.md',
+      line: 1,
+      message: 'Link points outside the checkout: parent/page.md',
+    },
+  ])
+})
+
 test('the tracked source copy omits deleted paths and copies surviving assets', async ({
   assert,
   cleanup,
@@ -68,7 +91,7 @@ async function deletedSourceFixture(cleanup: (callback: () => Promise<void>) => 
 }
 
 async function copyTrackedSource(source: string, root: string): Promise<string[]> {
-  const files = listWorkingTreeFiles(source)
+  const files = await listWorkingTreeFiles(source)
   for (const file of files) {
     const target = join(root, file)
     await mkdir(dirname(target), { recursive: true })

@@ -8,7 +8,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -215,11 +215,11 @@ type WorkingTreeFileOptions = {
   pathspec?: string[]
 }
 
-/** List indexed files still present in the working tree and optionally new, non-ignored files. */
-export function listWorkingTreeFiles(
+/** List indexed files, omitting confirmed deletions and optionally including untracked files. */
+export async function listWorkingTreeFiles(
   root: string,
   { includeUntracked = false, pathspec = [] }: WorkingTreeFileOptions = {}
-): string[] {
+): Promise<string[]> {
   const gitPaths = (args: string[]) =>
     execFileSync('git', [...args, '-z', '--', ...pathspec], { cwd: root, encoding: 'utf8' })
       .split('\0')
@@ -227,21 +227,51 @@ export function listWorkingTreeFiles(
   const deleted = new Set(
     gitPaths(['diff-files', '--name-only', '--diff-filter=D', '--no-renames'])
   )
-  const indexed = gitPaths([
-    'ls-files',
-    '--cached',
-    ...(includeUntracked ? ['--others', '--exclude-standard'] : []),
-  ])
-  return [...new Set(indexed.filter((path) => !deleted.has(path)))].sort()
+  const files = new Set(
+    gitPaths([
+      'ls-files',
+      '--cached',
+      ...(includeUntracked ? ['--others', '--exclude-standard'] : []),
+    ])
+  )
+  if (!deleted.size) return [...files].sort()
+
+  const canonicalRoot = await realpath(root)
+  for (const file of deleted) {
+    // Git can report a deletion when an escaping parent hides an indexed file.
+    let target: string
+    try {
+      target = await resolvePhysicalTarget(canonicalRoot, resolve(root, file), file)
+    } catch (error) {
+      const code = readErrorCode(error)
+      if (error instanceof OutsideCheckoutError || code === 'EACCES' || code === 'EPERM') continue
+      throw error
+    }
+    try {
+      await lstat(target)
+    } catch (error) {
+      if (isMissing(error)) {
+        files.delete(file)
+        continue
+      }
+      const code = readErrorCode(error)
+      if (code !== 'EACCES' && code !== 'EPERM') throw error
+    }
+  }
+  return [...files].sort()
 }
 
 /** Check local links, GitHub-style ATX heading anchors, and marked source-region examples. */
 export async function checkDocumentation(root: string, files?: string[]): Promise<Diagnostic[]> {
-  const selected =
-    files ??
-    listWorkingTreeFiles(root, { includeUntracked: true, pathspec: ['*.md'] })
-      // Historical entries keep links to the documentation layout that existed when written.
-      .filter((file) => file !== 'CHANGELOG.md')
+  let selected = files
+  if (!selected) {
+    const markdown = await listWorkingTreeFiles(root, {
+      includeUntracked: true,
+      pathspec: ['*.md'],
+    })
+    // Historical entries keep links to the documentation layout that existed when written.
+    selected = markdown.filter((file) => file !== 'CHANGELOG.md')
+  }
   const diagnostics: Diagnostic[] = []
   const cache = new Map<string, Promise<string>>()
   let canonicalRoot: string
