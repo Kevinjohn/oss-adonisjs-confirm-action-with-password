@@ -157,10 +157,16 @@ test('--static names each selected suite in a skip line instead of running it', 
     }
   )
 
-  assert.deepEqual(Object.keys(listRunnableSteps(plan)), ['format', 'lint', 'typecheck'])
+  assert.deepEqual(Object.keys(listRunnableSteps(plan)), [
+    'format',
+    'lint',
+    'typecheck',
+    'docs:check',
+  ])
   for (const [label, skip] of [
     ['test suite', '--static leaves out pnpm quick:test'],
     ['build', '--static leaves out pnpm build'],
+    ['docs:build', '--static leaves out pnpm docs:build'],
   ])
     assert.deepInclude(plan, { label, skip })
 })
@@ -193,6 +199,33 @@ test('--static plans a spec-only change exactly as the default does', ({ assert 
     planChangedChecks(makeChangedPaths('tests/password_confirmations.spec.ts'), { static: true }),
     planChangedChecks(makeChangedPaths('tests/password_confirmations.spec.ts'))
   )
+})
+
+test('documentation-only changes select link validation and the site build', ({ assert }) => {
+  const commands = listRunnableSteps(planChangedChecks(makeChangedPaths('docs/guide/index.md')))
+
+  assert.deepEqual(commands['docs:check'], ['pnpm', 'docs:check'])
+  assert.deepEqual(commands['docs:build'], ['pnpm', 'docs:build'])
+  assert.notProperty(commands, 'build')
+})
+
+test('deleted Markdown and TypeDoc configuration still select documentation checks', ({
+  assert,
+}) => {
+  for (const path of ['user-stories/retired.md', 'typedoc.json']) {
+    const commands = listRunnableSteps(planChangedChecks([{ path, deleted: true }]))
+
+    assert.notProperty(commands, 'format', path)
+    assert.deepEqual(commands['docs:check'], ['pnpm', 'docs:check'], path)
+    assert.deepEqual(commands['docs:build'], ['pnpm', 'docs:build'], path)
+  }
+})
+
+test('--static checks documentation links and skips the site build', ({ assert }) => {
+  const plan = planChangedChecks(makeChangedPaths('docs/guide/index.md'), { static: true })
+
+  assert.deepEqual(listRunnableSteps(plan)['docs:check'], ['pnpm', 'docs:check'])
+  assert.deepInclude(plan, { label: 'docs:build', skip: '--static leaves out pnpm docs:build' })
 })
 
 test('counts executed tests from the Japa summary', ({ assert }) => {

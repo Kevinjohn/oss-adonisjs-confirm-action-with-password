@@ -143,6 +143,7 @@ export interface ConfirmationThrottle {
   blockDuration: string | number
 }
 
+/** @inline */
 interface PasswordConfirmationsSettings {
   windowMs: number
   table: string
