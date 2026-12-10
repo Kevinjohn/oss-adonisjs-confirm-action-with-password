@@ -246,7 +246,7 @@ async function makeFixture(
     const bashEnv = path.join(directory, 'bash-env')
     await writeFile(
       bashEnv,
-      'sleep() { if [[ -e "$MOCK_CREATE_STARTED" ]]; then SECONDS=$((SECONDS + 60)); fi; builtin sleep 0.1; }\n'
+      'sleep() { if [[ -e "$MOCK_CREATE_STARTED" ]]; then SECONDS=$((SECONDS + 60)); fi; command sleep "$@"; }\n'
     )
     fixture.env.BASH_ENV = bashEnv
   }
@@ -371,10 +371,11 @@ test('bounds a stalled container create and cleans up its child and partial cont
     expireCreateDeadline: true,
   })
   const { child, output } = await start(fixture)
+  const resultPromise = collectExit(child, output)
   await waitForFile(fixture.createStarted)
   const dockerPidContents = await readFile(fixture.dockerChildPid, 'utf8')
   const dockerPid = Number(dockerPidContents.trim())
-  const result = await collectExit(child, output)
+  const result = await resultPromise
   const dockerLog = await readFile(fixture.dockerLog, 'utf8')
   assert.equal(result.code, 124, result.text)
   assert.match(result.text, /Docker container create timed out after 60s/)
