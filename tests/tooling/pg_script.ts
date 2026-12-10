@@ -158,6 +158,7 @@ async function makeFixture(
     MOCK_GROUP_PROBE: fixture.groupProbe,
     MOCK_GROUP_REPROBE: fixture.groupReprobe,
     MOCK_GROUP_SIGNAL: fixture.groupSignal,
+    MOCK_GROUP_UNEXPECTED: path.join(directory, 'group-unexpected'),
     MOCK_WAIT_FOR_CREATE: options.waitForCreate ? '1' : '0',
     MOCK_FAIL_CREATE: options.failCreate ? '1' : '0',
     MOCK_FOREIGN_NAME: options.foreignName ? '1' : '0',
@@ -174,7 +175,12 @@ async function makeFixture(
     touch "$MOCK_GROUP_REPROBE"
     return 0
   fi
-  if [[ "$2" == -- && "$3" == -* ]]; then touch "$MOCK_GROUP_SIGNAL"; return 0; fi
+  if [[ "$2" == -- && "$3" == -* ]]; then
+    case "$1" in
+      -TERM|-KILL) touch "$MOCK_GROUP_SIGNAL"; return 0 ;;
+      *) touch "$MOCK_GROUP_UNEXPECTED"; return 1 ;;
+    esac
+  fi
   builtin kill "$@"
 }
 `
@@ -300,7 +306,9 @@ test('reaps test descendants when the test leader exits first', async ({ cleanup
   assert.equal(result.code, 0, result.text)
   const pidText = await readFile(fixture.childPid, 'utf8')
   const pid = Number(pidText.trim())
-  assert.isFalse(await isAlive(pid))
+  const alive = await isAlive(pid)
+  assert.isFalse(alive)
+  if (!alive) await rm(fixture.childPid, { force: true })
 }).timeout(10_000)
 
 test('does not probe or signal a process group again after observing it absent', async ({
@@ -310,6 +318,11 @@ test('does not probe or signal a process group again after observing it absent',
   const fixture = await makeFixture(cleanup, { retireProcessGroup: true })
   const result = await run(fixture)
   assert.equal(result.code, 0, result.text)
+  assert.equal(await readFile(fixture.groupProbe, 'utf8'), '')
   await assert.rejects(() => readFile(fixture.groupReprobe), /ENOENT/)
   await assert.rejects(() => readFile(fixture.groupSignal), /ENOENT/)
+  await assert.rejects(
+    () => readFile(path.join(fixture.directory, 'group-unexpected'), 'utf8'),
+    /ENOENT/
+  )
 }).timeout(10_000)
