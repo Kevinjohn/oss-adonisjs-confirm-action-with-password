@@ -7,7 +7,7 @@ Use Node.js 24 or later, AdonisJS 7, `@adonisjs/assembler` 8.x for the configure
 ## Install and configure
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.12.2/kevinjohn-adonisjs-confirm-action-with-password-0.12.2.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.13.0/kevinjohn-adonisjs-confirm-action-with-password-0.13.0.tgz
 node ace configure @kevinjohn/adonisjs-confirm-action-with-password
 node ace migration:run
 ```

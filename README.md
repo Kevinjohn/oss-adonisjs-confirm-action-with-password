@@ -5,7 +5,7 @@
 [![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933)](package.json)
 [![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
 
-> Pre-release (`0.12.2`). Installed from GitHub releases; not published to npm.
+> Pre-release (`0.13.0`). Installed from GitHub releases; not published to npm.
 
 Step-up password confirmation for sensitive operations in AdonisJS 7 applications using
 [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit) — for example:
@@ -38,10 +38,10 @@ transaction as your write.
 
 Requires Node.js 24+, AdonisJS 7, `@adonisjs/assembler` 8.x (dev dependency for configure) and
 Account Kit `0.17.3` with `strategy: 'session'` and `sessionManagement` enabled
-([0.12.2 release notes](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/tag/v0.12.2)):
+([0.13.0 release notes](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/tag/v0.13.0)):
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.12.2/kevinjohn-adonisjs-confirm-action-with-password-0.12.2.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.13.0/kevinjohn-adonisjs-confirm-action-with-password-0.13.0.tgz
 node ace configure @kevinjohn/adonisjs-confirm-action-with-password
 node ace migration:run
 ```
@@ -299,12 +299,12 @@ ahead removes rows up to the skew early.
 ## Where to go next
 
 - **Documentation**: [Documentation for main](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/docs/README.md) — setup guide, configuration, operations and API overview.
-- **User stories**: [user-stories/README.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.12.2/user-stories/README.md) — source-reviewed confirmation
+- **User stories**: [user-stories/README.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.0/user-stories/README.md) — source-reviewed confirmation
   flows, invalidation rules and Mermaid diagrams.
 - **Host integration**: [configuration and host contracts](#configuration-and-host-contracts).
 - **Project files**: [CHANGELOG.md](CHANGELOG.md),
-  [CONTRIBUTING.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.12.2/CONTRIBUTING.md),
-  [SECURITY.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.12.2/SECURITY.md).
+  [CONTRIBUTING.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.0/CONTRIBUTING.md),
+  [SECURITY.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.0/SECURITY.md).
 
 ## Supported AdonisJS versions
 
