@@ -21,6 +21,15 @@ if (Number(process.versions.node.split('.')[0]) !== 24) {
 
 export type { Database, Profile } from './arguments.ts'
 
+export function readPostgresPort(value: string | undefined) {
+  if (value === undefined) return undefined
+  const port = Number(value)
+  if (!/^[1-9][0-9]{0,4}$/.test(value) || port > 65_535) {
+    throw new Error('DB_PORT must be an integer from 1 to 65535')
+  }
+  return port
+}
+
 export function readConsumerEnvironment(
   appRoot: string,
   database: 'sqlite' | 'pg',

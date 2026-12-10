@@ -22,7 +22,7 @@ import {
   runCommand,
 } from './helpers/consumer/harness.ts'
 import { clusterInUse, managedPostgresInvocation } from './helpers/consumer/managed_postgres.ts'
-import { assertSafeTempRoot, repoRoot } from './helpers/consumer/settings.ts'
+import { assertSafeTempRoot, readPostgresPort, repoRoot } from './helpers/consumer/settings.ts'
 
 async function packCandidate() {
   await runCommand({ command: 'pnpm', args: ['build'], cwd: repoRoot })
@@ -42,6 +42,7 @@ async function packCandidate() {
 
 const { profiles, databases } = parseConsumerArguments(process.argv.slice(2))
 const externalPostgres = process.env.CONSUMER_PG_EXTERNAL === '1'
+if (databases.includes('pg')) readPostgresPort(process.env.DB_PORT)
 installConsumerSignals()
 const tempRoot = await mkdtemp(join(tmpdir(), 'adonisjs-confirm-action-consumer-'))
 try {

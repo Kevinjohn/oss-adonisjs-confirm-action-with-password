@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -103,30 +103,99 @@ test('a missing command reports the spawn failure', async ({ assert }) => {
   )
 })
 
-test('a successful leader cannot leave an owned descendant running', async ({ assert }) => {
+test('a successful leader retires an owned descendant that inherits its output', async ({
+  assert,
+}) => {
   const descendant = `
-    process.on('SIGTERM', () => {})
+    process.on('SIGTERM', () => process.stdout.write('descendant received termination\\n'))
     process.send('ready')
-    setTimeout(() => process.exit(0), 4000)
+    setTimeout(() => process.exit(0), 8000)
   `
   const leader = `
     const { spawn } = require('node:child_process')
     const child = spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     })
     child.once('message', () => {
-      process.stdout.write(String(child.pid), () => process.exit(0))
+      process.stdout.write(String(child.pid) + '\\n', () => process.exit(0))
     })
   `
   const output = await runCommand({
     command: process.execPath,
     args: ['-e', leader],
     cwd: repoRoot,
+    timeoutMs: 4000,
   })
-  const pid = Number(output.trim())
+  const [pidLine, message] = output.trim().split('\n')
+  const pid = Number(pidLine)
   assert.isTrue(Number.isInteger(pid) && pid > 1)
+  assert.equal(message, 'descendant received termination')
   assert.throws(() => process.kill(pid, 0), /ESRCH/)
 })
+
+test('rejects an invalid PostgreSQL port before starting the candidate build', async ({
+  assert,
+}) => {
+  const directory = await mkdtemp(join(tmpdir(), 'confirm-consumer-invalid-port-'))
+  try {
+    const runner = spawn(
+      process.execPath,
+      ['--import=@poppinss/ts-exec', 'bin/test_consumer.ts', '--profile=floor', '--database=pg'],
+      {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          CONSUMER_PG_EXTERNAL: '1',
+          DB_PORT: '65536',
+          NODE_COMPILE_CACHE: '',
+          PATH: directory,
+          TMPDIR: directory,
+          TS_EXEC_PWD: repoRoot,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    )
+    const result = await collectExit(runner, await captureChildOutput(runner))
+    assert.equal(result.code, 1, result.text)
+    assert.include(result.text, 'DB_PORT must be an integer from 1 to 65535')
+    assert.notInclude(result.text, '$ pnpm build')
+    assert.deepEqual(await readdir(directory), [])
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('reports the connection failure even when the PostgreSQL driver cannot finish closing', async ({
+  assert,
+}) => {
+  const postgresUrl = new URL('../../bin/helpers/consumer/postgres.ts', import.meta.url).href
+  const script = `
+    import { createRequire } from 'node:module'
+    import { withPostgresSchema } from ${JSON.stringify(postgresUrl)}
+    const { Client } = createRequire(${JSON.stringify(postgresUrl)})('pg')
+    Client.prototype.connect = async () => { throw new Error('connection did not initialize') }
+    Client.prototype.end = () => new Promise(() => {})
+    try {
+      await withPostgresSchema(
+        { DB_CLIENT: 'pg', DB_DATABASE: 'consumer_test', DB_PORT: '5432' },
+        () => { throw new Error('unexpected consumer call') }
+      )
+    } catch (error) {
+      if (!(error instanceof AggregateError)) throw error
+      for (const cause of error.errors) console.log(cause.message)
+      process.exitCode = 1
+    }
+  `
+  const runner = spawn(
+    process.execPath,
+    ['--import=@poppinss/ts-exec', '--input-type=module', '-e', script],
+    { cwd: repoRoot, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] }
+  )
+  const result = await collectExit(runner, await captureChildOutput(runner))
+  assert.equal(result.code, 1, result.text)
+  assert.include(result.text, 'connection did not initialize')
+  assert.include(result.text, 'PostgreSQL connection close exceeded its deadline')
+}).timeout(12_000)
 
 test('interrupt leaves time for the PostgreSQL launcher to finish cleanup', async ({ assert }) => {
   const directory = await mkdtemp(join(tmpdir(), 'confirm-consumer-launcher-'))

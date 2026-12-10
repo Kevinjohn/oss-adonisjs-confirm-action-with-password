@@ -126,22 +126,31 @@ export async function runCommand({
     error?: Error
     terminationFailure?: unknown
   }>((resolve) => {
-    let stopping = false
+    const closed = new Promise<void>((complete) => child.once('close', complete))
+    const forceClose = Promise.withResolvers<void>()
+    let retiring = false
     const finish = (error?: Error, terminationFailure?: unknown) => {
       clearTimeout(deadline)
       if (interruptActiveCommand === stop) interruptActiveCommand = undefined
       resolve({ code: child.exitCode, signal: child.signalCode, error, terminationFailure })
     }
-    const stop = () => {
-      if (stopping) return
-      stopping = true
+    const retire = () => {
+      if (retiring) return
+      retiring = true
       const finishStop = (terminationFailure?: unknown) => {
         child.stdout.destroy()
         child.stderr.destroy()
         child.unref()
         finish(undefined, terminationFailure)
       }
-      void stopCommand(child, grace).then(() => finishStop(), finishStop)
+      void stopCommand(child, grace).then(async () => {
+        await Promise.race([closed, forceClose.promise])
+        finishStop()
+      }, finishStop)
+    }
+    const stop = () => {
+      forceClose.resolve()
+      retire()
     }
     if (!cleanup) interruptActiveCommand = stop
     const deadline = setTimeout(() => {
@@ -149,10 +158,11 @@ export async function runCommand({
       stop()
     }, timeoutMs)
     child.once('error', (error) => finish(error))
-    child.once('close', () => {
-      if (stopping) return
-      if (commandGroupIsAlive(child)) stop()
-      else finish()
+    child.once('exit', () => {
+      if (!retiring && commandGroupIsAlive(child)) retire()
+    })
+    void closed.then(() => {
+      if (!retiring) finish()
     })
   })
   const output = stdout + stderr

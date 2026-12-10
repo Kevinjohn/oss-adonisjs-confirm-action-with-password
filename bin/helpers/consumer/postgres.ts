@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { Socket } from 'node:net'
+import { readPostgresPort } from './settings.ts'
 
 type PostgresClient = {
   connect(): Promise<void>
@@ -48,7 +49,7 @@ function createPostgresClient(environment: NodeJS.ProcessEnv, stream: Socket) {
   try {
     return new pg.Client({
       host: environment.DB_HOST,
-      port: environment.DB_PORT ? Number(environment.DB_PORT) : undefined,
+      port: readPostgresPort(environment.DB_PORT),
       user: environment.DB_USER,
       password: environment.DB_PASSWORD,
       database: environment.DB_DATABASE,
@@ -73,14 +74,15 @@ function combineFailure(previous: unknown, next: unknown) {
 }
 
 async function closePostgresClient(client: PostgresClient, stream: Socket) {
-  let deadlineReached = false
-  const timer = setTimeout(() => {
-    deadlineReached = true
-    stream.destroy()
-  }, 5_000)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('PostgreSQL connection close exceeded its deadline')),
+      5_000
+    )
+  })
   try {
-    await client.end()
-    if (deadlineReached) throw new Error('PostgreSQL connection close exceeded its deadline')
+    await Promise.race([client.end(), deadline])
   } finally {
     clearTimeout(timer)
     stream.destroy()
