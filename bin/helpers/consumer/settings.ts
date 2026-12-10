@@ -7,11 +7,9 @@
  * file that was distributed with this source code.
  */
 
-import { mkdtemp } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
+import { stat, realpath } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { parseConsumerArguments } from './arguments.ts'
 
 export const packageName = '@kevinjohn/adonisjs-confirm-action-with-password'
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -22,12 +20,22 @@ if (Number(process.versions.node.split('.')[0]) !== 24) {
 }
 
 export type { Database, Profile } from './arguments.ts'
-export const { profiles, databases } = parseConsumerArguments(process.argv.slice(2))
-export const externalPostgres = process.env.CONSUMER_PG_EXTERNAL === '1'
-export const tempRoot = await mkdtemp(join(tmpdir(), 'adonisjs-confirm-action-consumer-'))
 
-export function readConsumerEnvironment(appRoot: string, database: 'sqlite' | 'pg') {
+export function readConsumerEnvironment(
+  appRoot: string,
+  database: 'sqlite' | 'pg',
+  externalPostgres = false
+) {
   const inherited = { ...process.env }
+  delete inherited.NODE_OPTIONS
+  delete inherited.NODE_PATH
+  inherited.TS_EXEC_PWD = appRoot
+  if (database === 'sqlite') {
+    for (const name of Object.keys(inherited)) {
+      if (name.startsWith('PG')) delete inherited[name]
+    }
+    inherited.DB_CLIENT = 'better-sqlite3'
+  }
   if (database === 'pg' && !externalPostgres) {
     for (const name of Object.keys(inherited)) {
       if (name.startsWith('PG')) delete inherited[name]
@@ -59,5 +67,26 @@ export function readConsumerEnvironment(appRoot: string, database: 'sqlite' | 'p
     DB_USER: 'package_test',
     DB_PASSWORD: 'package_test',
     DB_DATABASE: 'package_test',
+  }
+}
+
+/** Refuse disposable hosts under the source tree or any inherited dependency tree. */
+export async function assertSafeTempRoot(path: string) {
+  const root = await realpath(path)
+  const source = await realpath(repoRoot)
+  if (root === source || root.startsWith(`${source}${sep}`)) {
+    throw new Error('Temporary consumer directory must be outside the repository')
+  }
+  let ancestor = dirname(root)
+  while (true) {
+    const modules = join(ancestor, 'node_modules')
+    const found = await stat(modules).catch((error) => {
+      if (error.code !== 'ENOENT') throw error
+      return undefined
+    })
+    if (found)
+      throw new Error(`Temporary consumer directory would inherit dependencies from ${modules}`)
+    if (ancestor === dirname(ancestor)) break
+    ancestor = dirname(ancestor)
   }
 }

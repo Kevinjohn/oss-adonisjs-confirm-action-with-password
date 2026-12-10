@@ -67,3 +67,12 @@ jobs:
         run: pnpm build
       - if: matrix.database == 'better-sqlite3'
         run: pnpm test:built-exports
+      - if: matrix.database == 'better-sqlite3'
+        name: Check the packed package with both locked TypeScript peers
+        run: |
+          mkdir -p tmp/consumer-check
+          pnpm pack --pack-destination tmp/consumer-check
+          node bin/test_packed_consumer.mjs tmp/consumer-check/*.tgz
+      - if: matrix.database == 'better-sqlite3'
+        name: Check the packed package in isolated consumers
+        run: pnpm test:consumer --database=sqlite

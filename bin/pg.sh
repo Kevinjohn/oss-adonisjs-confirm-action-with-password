@@ -7,13 +7,20 @@ port="${DB_PORT:-55434}"
 owner_label=io.kevinjohn.confirm-action-password.test-root
 mode_label=io.kevinjohn.confirm-action-password.mode
 invocation_label=io.kevinjohn.confirm-action-password.invocation
-invocation_id="$$-${RANDOM}-${RANDOM}"
+invocation_id="${PG_INVOCATION_ID:-$$-${RANDOM}-${RANDOM}}"
 command="${1:-}"
+consumer_lifecycle=false
 
 fail() { echo "$*" >&2; exit 1; }
 
 case "$command" in
   start|stop) [ "$#" -eq 1 ] || fail 'Usage: pg.sh {start|stop|test [arguments]}' ;;
+  consumer)
+    [ "$#" -eq 2 ] || fail 'Usage: pg.sh consumer {start|stop}'
+    command="$2"
+    consumer_lifecycle=true
+    [ "$command" = start ] || [ "$command" = stop ] || fail 'Usage: pg.sh consumer {start|stop}'
+    ;;
   test) shift ;;
   *) fail 'Usage: pg.sh {start|stop|test [arguments]}' ;;
 esac
@@ -212,6 +219,16 @@ set -m
 
 if [ "$command" = stop ]; then
   lookup_status=0
+  if [ "$consumer_lifecycle" = true ]; then
+    capture_tracked_output 10 docker container ls -aq --no-trunc --filter "label=$owner_label=$root" \
+      --filter "label=$invocation_label=$invocation_id" || lookup_status=$?
+    if [ "$lookup_status" -ne 0 ]; then exit "$lookup_status"; fi
+    if [ -n "$lookup_results" ]; then
+      while IFS= read -r id; do [ -z "$id" ] || run_tracked_command 10 docker container rm -fv "$id"; done <<<"$lookup_results"
+    fi
+    exit 0
+  fi
+  lookup_status=0
   capture_tracked_output 10 docker container ls -aq --no-trunc --filter "name=^/${name//./[.]}$" \
     --filter "label=$owner_label=$root" --filter "label=$mode_label=start" || lookup_status=$?
   if [ "$lookup_status" -ne 0 ]; then exit "$lookup_status"; fi
@@ -228,7 +245,7 @@ run_tracked_command 15 docker image inspect postgres:16 >/dev/null 2>&1 || inspe
 if [ "$inspect_status" -eq 124 ]; then exit 124; fi
 if [ "$inspect_status" -ne 0 ]; then
   pull_status=0
-  run_tracked_command docker image pull postgres:16 || pull_status=$?
+  run_tracked_command 120 docker image pull postgres:16 || pull_status=$?
   if [ "$pull_status" -ne 0 ]; then exit "$pull_status"; fi
 fi
 

@@ -29,13 +29,31 @@ const pg = createRequire(import.meta.url)('pg') as {
 
 function createPostgresClient(environment: NodeJS.ProcessEnv) {
   assert.ok(environment.DB_DATABASE, 'DB_DATABASE is required for the PostgreSQL consumer gate')
-  return new pg.Client({
-    host: environment.DB_HOST,
-    port: environment.DB_PORT ? Number(environment.DB_PORT) : undefined,
-    user: environment.DB_USER,
-    password: environment.DB_PASSWORD,
-    database: environment.DB_DATABASE,
-  })
+  const managed = environment.CONSUMER_PG_EXTERNAL !== '1'
+  const inherited = new Map<string, string | undefined>()
+  if (managed) {
+    for (const name of Object.keys(process.env)) {
+      if (name.startsWith('PG')) {
+        inherited.set(name, process.env[name])
+        delete process.env[name]
+      }
+    }
+  }
+  try {
+    return new pg.Client({
+      host: environment.DB_HOST,
+      port: environment.DB_PORT ? Number(environment.DB_PORT) : undefined,
+      user: environment.DB_USER,
+      password: environment.DB_PASSWORD,
+      database: environment.DB_DATABASE,
+      ...(managed ? { ssl: false, options: '' } : {}),
+    })
+  } finally {
+    for (const [name, value] of inherited) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
 }
 
 function combineFailure(previous: unknown, next: unknown) {

@@ -7,7 +7,7 @@
  * file that was distributed with this source code.
  */
 
-import { spawnSync } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { relative } from 'node:path'
 import { repoRoot } from './settings.ts'
 
@@ -26,23 +26,77 @@ export function redact(value: unknown, environment: NodeJS.ProcessEnv = process.
 
 const signalExitCodes = { SIGINT: 130, SIGTERM: 143 } as const
 let interruptedBy: keyof typeof signalExitCodes | undefined
-
-/**
- * The first SIGINT or SIGTERM stops the run at its next command, so the callers' cleanup still
- * drops the schema and stops an owned cluster. A second signal exits without cleanup once the
- * running command returns; a terminal's Ctrl-C also reaches that command and ends it.
- */
 let signalsReceived = 0
+let activeCommand:
+  | {
+      child: ChildProcess
+      cleanup: boolean
+      stopping?: Promise<void>
+      terminationFailure?: unknown
+    }
+  | undefined
+
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     interruptedBy ??= signal
-    if (++signalsReceived > 1) process.exit(signalExitCodes[interruptedBy])
+    signalsReceived++
+    const active = activeCommand
+    if (active && !active.cleanup) {
+      const terminationGrace =
+        active.child.spawnfile === 'bash' && active.child.spawnargs[0] === 'bin/pg.sh'
+          ? 45_000
+          : 1_000
+      active.stopping ??= stopCommand(active.child, terminationGrace).catch((error: unknown) => {
+        active.terminationFailure = error
+      })
+      if (signalsReceived > 1) signalCommand(active.child, 'SIGKILL')
+    }
   })
 }
 
-/** The exit code for the signal that interrupted the run, if any. */
 export function interruptionExitCode() {
   return interruptedBy && signalExitCodes[interruptedBy]
+}
+
+function signalCommand(child: ChildProcess, signal: NodeJS.Signals) {
+  const pid = child.pid
+  if (!pid || pid <= 1) return
+  try {
+    if (process.platform === 'win32') child.kill(signal)
+    else process.kill(-pid, signal)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+  }
+}
+
+function commandGroupIsAlive(child: ChildProcess) {
+  if (!child.pid || child.pid <= 1) return false
+  if (process.platform === 'win32') return child.exitCode === null && child.signalCode === null
+  try {
+    process.kill(-child.pid, 0)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
+    throw error
+  }
+}
+
+async function waitForCommandGroupExit(child: ChildProcess, timeout: number) {
+  const deadline = Date.now() + timeout
+  while (commandGroupIsAlive(child)) {
+    if (Date.now() >= deadline) return false
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  }
+  return true
+}
+
+async function stopCommand(child: ChildProcess, grace: number) {
+  signalCommand(child, 'SIGTERM')
+  if (await waitForCommandGroupExit(child, grace)) return
+  signalCommand(child, 'SIGKILL')
+  if (!(await waitForCommandGroupExit(child, 2_000))) {
+    throw new Error('The owned consumer command group did not exit after SIGKILL')
+  }
 }
 
 type CommandOptions = {
@@ -50,41 +104,55 @@ type CommandOptions = {
   args: string[]
   cwd: string
   environment?: NodeJS.ProcessEnv
-  /** Cleanup commands still run after an interruption. */
   cleanup?: boolean
 }
 
-/** Run one command and retain its useful output in the consumer-gate log. */
-export function runCommand({
+/** Run one command, keep raw stdout for internal parsing, and redact displayed output. */
+export async function runCommand({
   command,
   args,
   cwd,
   environment = process.env,
   cleanup = false,
-}: CommandOptions) {
+}: CommandOptions): Promise<string> {
   const label = redact(`${command} ${args.join(' ')}`, environment)
-  const stopIfInterrupted = () => {
-    if (interruptedBy && !cleanup) throw new Error(`${label} interrupted by ${interruptedBy}`)
-  }
-  stopIfInterrupted()
+  if (interruptedBy && !cleanup) throw new Error(`${label} interrupted by ${interruptedBy}`)
   console.log(`\n[${relative(repoRoot, cwd) || '.'}] $ ${label}`)
-  const result = spawnSync(command, args, {
+  const child = spawn(command, args, {
     cwd,
     env: environment,
-    encoding: 'utf8',
-    maxBuffer: 16 * 1024 * 1024,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
   })
-  const output = [result.stdout, result.stderr].filter(Boolean).join('')
+  if (child.pid === undefined) throw new Error(`${label} failed to start`)
+  activeCommand = { child, cleanup }
+  let stdout = ''
+  let stderr = ''
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+    stdout += chunk
+  })
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+    stderr += chunk
+  })
+  const result = await new Promise<{
+    code: number | null
+    signal: NodeJS.Signals | null
+    error?: Error
+  }>((resolve) => {
+    child.once('error', (error) => resolve({ code: null, signal: null, error }))
+    child.once('close', (code, signal) => resolve({ code, signal }))
+  })
+  const completedCommand = activeCommand?.child === child ? activeCommand : undefined
+  await completedCommand?.stopping
+  if (activeCommand === completedCommand) activeCommand = undefined
+  const output = stdout + stderr
   if (output) console.log(redact(output, environment).trimEnd())
-  // A terminal signal reaches the child too; record it before this run's handler is dispatched.
-  // Shell scripts that trap the signal exit with 128 plus its number instead.
-  if (result.signal === 'SIGINT' || result.status === 130) interruptedBy ??= 'SIGINT'
-  if (result.signal === 'SIGTERM' || result.status === 143) interruptedBy ??= 'SIGTERM'
-  stopIfInterrupted()
-  if (result.error || result.status !== 0) {
+  if (completedCommand?.terminationFailure) throw completedCommand.terminationFailure
+  if (interruptedBy && !cleanup) throw new Error(`${label} interrupted by ${interruptedBy}`)
+  if (result.error || result.code !== 0) {
     throw new Error(
-      `${label} failed (${result.status ?? 'could not start'}): ${redact(result.error?.message ?? output.slice(-6000), environment)}`
+      `${label} failed (${result.code ?? result.signal ?? 'could not start'}): ${redact(result.error?.message ?? output.slice(-6000), environment)}`
     )
   }
-  return redact(result.stdout, environment)
+  return stdout
 }

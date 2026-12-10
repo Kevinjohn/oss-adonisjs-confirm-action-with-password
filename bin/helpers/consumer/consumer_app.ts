@@ -8,8 +8,10 @@
  */
 
 import assert from 'node:assert/strict'
-import { access, readFile, realpath, writeFile } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { access, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, sep } from 'node:path'
 import { copyFixture } from './fixture.ts'
 import { runCommand } from './harness.ts'
 import { verifyPostgresMigration, withPostgresSchema } from './postgres.ts'
@@ -20,32 +22,23 @@ import {
   packageName,
   readConsumerEnvironment,
   repoRoot,
-  tempRoot,
 } from './settings.ts'
 
-const floorPeers = {
-  '@adonisjs/assembler': '8.0.0',
-  '@adonisjs/core': '7.0.0',
-  '@adonisjs/limiter': '3.0.0',
-  '@adonisjs/lucid': '22.4.2',
-  '@adonisjs/session': '8.1.0',
-  '@kevinjohn/adonisjs-account-kit': '0.17.3',
-  '@vinejs/vine': '4.4.0',
-  'typescript': '5.9.3',
-}
+const candidateManifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
 
-const latestPeers = {
-  '@adonisjs/assembler': '^8.0.0',
-  '@adonisjs/core': '^7.0.0',
-  '@adonisjs/limiter': '^3.0.0',
-  '@adonisjs/lucid': '^22.4.2',
-  '@adonisjs/session': '^8.1.0',
-  '@kevinjohn/adonisjs-account-kit': '0.17.3',
-  '@vinejs/vine': '^4.4.0',
-  'typescript': '^6.0.3',
+function peerVersions(profile: Profile) {
+  const manifest = candidateManifest
+  return Object.fromEntries(
+    Object.entries(manifest.peerDependencies as Record<string, string>).map(([name, range]) => {
+      const selectors = range.split('||').map((part: string) => part.trim())
+      const selector = profile === 'floor' ? selectors[0] : selectors.join(' || ')
+      return [name, profile === 'floor' ? selector.replace(/^[~^]/, '') : selector]
+    })
+  ) as Record<string, string>
 }
 
 async function installPackedPackage(appRoot: string, archive: string, profile: Profile) {
+  const peers = peerVersions(profile)
   const packageJson = {
     name: `confirm-action-consumer-${profile}`,
     private: true,
@@ -53,22 +46,12 @@ async function installPackedPackage(appRoot: string, archive: string, profile: P
     packageManager: 'pnpm@11.23.0',
     dependencies: {
       [packageName]: `file:${archive}`,
-      '@adonisjs/assembler':
-        profile === 'floor'
-          ? floorPeers['@adonisjs/assembler']
-          : latestPeers['@adonisjs/assembler'],
-      '@adonisjs/core':
-        profile === 'floor' ? floorPeers['@adonisjs/core'] : latestPeers['@adonisjs/core'],
-      '@adonisjs/limiter':
-        profile === 'floor' ? floorPeers['@adonisjs/limiter'] : latestPeers['@adonisjs/limiter'],
-      '@adonisjs/lucid':
-        profile === 'floor' ? floorPeers['@adonisjs/lucid'] : latestPeers['@adonisjs/lucid'],
-      '@adonisjs/session':
-        profile === 'floor' ? floorPeers['@adonisjs/session'] : latestPeers['@adonisjs/session'],
-      '@kevinjohn/adonisjs-account-kit':
-        'https://github.com/Kevinjohn/oss-adonisjs-account-kit/releases/download/v0.17.3/kevinjohn-adonisjs-account-kit-0.17.3.tgz',
-      '@vinejs/vine':
-        profile === 'floor' ? floorPeers['@vinejs/vine'] : latestPeers['@vinejs/vine'],
+      ...Object.fromEntries(
+        Object.entries(peers).filter(
+          ([name]) => name !== 'typescript' && name !== '@kevinjohn/adonisjs-account-kit'
+        )
+      ),
+      '@kevinjohn/adonisjs-account-kit': `https://github.com/Kevinjohn/oss-adonisjs-account-kit/releases/download/v${peers['@kevinjohn/adonisjs-account-kit']}/kevinjohn-adonisjs-account-kit-${peers['@kevinjohn/adonisjs-account-kit']}.tgz`,
       'better-sqlite3': '^13.0.0',
       'luxon': profile === 'floor' ? '3.4.4' : '^3.4.4',
       'pg': '^8.0.0',
@@ -77,7 +60,7 @@ async function installPackedPackage(appRoot: string, archive: string, profile: P
       '@poppinss/ts-exec': '^1.5.2',
       '@types/luxon': '^3.0.0',
       '@types/node': '^24.0.0',
-      'typescript': profile === 'floor' ? floorPeers.typescript : latestPeers.typescript,
+      'typescript': peers.typescript,
       'typescript5': 'npm:typescript@5.9.3',
       'typescript6': 'npm:typescript@6.0.3',
     },
@@ -114,17 +97,54 @@ async function installPackedPackage(appRoot: string, archive: string, profile: P
     join(appRoot, 'pnpm-workspace.yaml'),
     `allowBuilds:\n  '@swc/core': true\n  better-sqlite3: true\n  esbuild: true\n`
   )
+  const environment = consumerLoaderEnvironment(appRoot)
+  const pnpmVersion = await runCommand({
+    command: 'pnpm',
+    args: ['--version'],
+    cwd: appRoot,
+    environment,
+  })
   assert.equal(
-    runCommand({ command: 'pnpm', args: ['--version'], cwd: appRoot }).trim(),
+    pnpmVersion.trim(),
     '11.23.0',
     'The packed consumer must use the package manager version declared by the repository'
   )
-  const storePath = runCommand({ command: 'pnpm', args: ['store', 'path'], cwd: repoRoot }).trim()
-  runCommand({
+  const storeOutput = await runCommand({ command: 'pnpm', args: ['store', 'path'], cwd: repoRoot })
+  const storePath = storeOutput.trim()
+  await runCommand({
     command: 'pnpm',
     args: ['install', '--no-frozen-lockfile', '--store-dir', storePath],
     cwd: appRoot,
+    environment,
   })
+}
+
+function versionSatisfies(actual: string, range: string) {
+  const compare = (left: string, right: string) => {
+    const a = left.split('.').map((part) => Number(part.split('-')[0]))
+    const b = right.split('.').map((part) => Number(part.split('-')[0]))
+    for (let index = 0; index < 3; index++) {
+      if ((a[index] ?? 0) !== (b[index] ?? 0)) return (a[index] ?? 0) - (b[index] ?? 0)
+    }
+    return 0
+  }
+  return range.split('||').some((expression) => {
+    const selector = expression.trim()
+    const caret = selector.startsWith('^')
+    const floor = selector.replace(/^[~^]/, '')
+    if (compare(actual, floor) < 0) return false
+    if (!caret) return actual === floor
+    const major = Number(floor.split('.')[0])
+    return major === 0 || Number(actual.split('.')[0]) === major
+  })
+}
+
+function consumerLoaderEnvironment(appRoot: string) {
+  const environment = { ...process.env }
+  delete environment.NODE_OPTIONS
+  delete environment.NODE_PATH
+  environment.TS_EXEC_PWD = appRoot
+  return environment
 }
 
 async function inspectInstalledPackage(appRoot: string, profile: Profile) {
@@ -139,16 +159,40 @@ async function inspectInstalledPackage(appRoot: string, profile: Profile) {
   assert.ok(!installedPath.startsWith(`${sourceRoot}${sep}`), 'Consumer resolved package source')
   const metadata = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
   assert.equal(metadata.name, packageName)
-  assert.equal(metadata.version, '0.13.0')
-  if (profile === 'floor') {
-    for (const [name, version] of Object.entries(floorPeers)) {
-      const peer = JSON.parse(
-        await readFile(join(appRoot, 'node_modules', name, 'package.json'), 'utf8')
+  assert.equal(metadata.version, candidateManifest.version)
+  const installedPeers: Record<string, string> = {}
+  const packageRequire = createRequire(join(installedPath, 'package.json'))
+  for (const [name, range] of Object.entries(peerVersions(profile))) {
+    const peerRoot = join(appRoot, 'node_modules', name)
+    const peer = JSON.parse(await readFile(join(peerRoot, 'package.json'), 'utf8'))
+    const peerPath = await realpath(peerRoot)
+    assert.ok(peerPath.startsWith(`${appModules}${sep}`), `${name} resolved outside the consumer`)
+    let actualRoot = dirname(await realpath(packageRequire.resolve(name)))
+    while (true) {
+      const peerManifest = await readFile(join(actualRoot, 'package.json'), 'utf8')
+        .then((contents) => JSON.parse(contents) as { name?: string })
+        .catch((error) => {
+          if (error.code === 'ENOENT') return undefined
+          throw error
+        })
+      if (peerManifest?.name === name) break
+      const parent = dirname(actualRoot)
+      assert.notEqual(parent, actualRoot, `${name} did not resolve from the installed candidate`)
+      actualRoot = parent
+    }
+    assert.equal(await realpath(actualRoot), peerPath, `${name} candidate peer resolution differs`)
+    installedPeers[name] = peer.version
+    if (profile === 'floor') {
+      const lower = range.split('||')[0].trim().replace(/^[~^]/, '')
+      assert.equal(peer.version, lower, `${name} did not resolve to the declared floor`)
+    } else {
+      assert.ok(
+        versionSatisfies(peer.version, range),
+        `${name}@${peer.version} is outside ${range}`
       )
-      assert.equal(peer.version, version, `${name} did not resolve to the declared floor`)
     }
   }
-  return { installedPath, version: metadata.version }
+  return { installedPath, version: metadata.version, peers: installedPeers }
 }
 
 async function verifyExports(appRoot: string, environment: NodeJS.ProcessEnv) {
@@ -161,7 +205,7 @@ async function verifyExports(appRoot: string, environment: NodeJS.ProcessEnv) {
       subpath === './services/main'
         ? `import.meta.resolve(${JSON.stringify(specifier)})`
         : `await import(${JSON.stringify(specifier)})`
-    runCommand({
+    await runCommand({
       command: process.execPath,
       args: ['--input-type=module', '-e', expression],
       cwd: appRoot,
@@ -170,7 +214,7 @@ async function verifyExports(appRoot: string, environment: NodeJS.ProcessEnv) {
     const declaration = join(appRoot, 'node_modules', packageName, target.replace(/\.js$/, '.d.ts'))
     await access(declaration)
   }
-  runCommand({
+  await runCommand({
     command: process.execPath,
     args: [
       '--input-type=module',
@@ -182,52 +226,88 @@ async function verifyExports(appRoot: string, environment: NodeJS.ProcessEnv) {
   })
 }
 
-function typecheckPublicApi(appRoot: string, environment: NodeJS.ProcessEnv) {
+async function typecheckPublicApi(appRoot: string, environment: NodeJS.ProcessEnv) {
   for (const [compiler, version] of [
     ['typescript5', '5.9.3'],
     ['typescript6', '6.0.3'],
   ]) {
     const path = `node_modules/${compiler}/bin/tsc`
-    assert.equal(
-      runCommand({
-        command: process.execPath,
-        args: [path, '--version'],
-        cwd: appRoot,
-        environment,
-      }).trim(),
-      `Version ${version}`
-    )
-    runCommand({ command: process.execPath, args: [path, '--noEmit'], cwd: appRoot, environment })
+    const compilerVersion = await runCommand({
+      command: process.execPath,
+      args: [path, '--version'],
+      cwd: appRoot,
+      environment,
+    })
+    assert.equal(compilerVersion.trim(), `Version ${version}`)
+    await runCommand({
+      command: process.execPath,
+      args: [path, '--noEmit'],
+      cwd: appRoot,
+      environment,
+    })
   }
 }
 
-async function runConsumerHost(appRoot: string, environment: NodeJS.ProcessEnv, profile: Profile) {
-  runCommand({
+async function runConsumerHost(
+  appRoot: string,
+  environment: NodeJS.ProcessEnv,
+  candidateVersion: string,
+  compiler: string,
+  phase: 'configure' | 'runtime'
+) {
+  await runCommand({
     command: process.execPath,
-    args: [
-      '--import=@poppinss/ts-exec',
-      'host.ts',
-      packageName,
-      '0.13.0',
-      profile === 'floor' ? '5.9.3' : '6.0.3',
-    ],
+    args: ['--import=@poppinss/ts-exec', 'host.ts', packageName, candidateVersion, compiler, phase],
     cwd: appRoot,
     environment,
   })
 }
 
 /** Install the packed release into a clean host, then boot it against each selected database. */
-export async function runConsumerApp(archive: string, profile: Profile, database: Database) {
+export async function runConsumerApp(
+  archive: string,
+  profile: Profile,
+  database: Database,
+  tempRoot: string,
+  externalPostgres = false
+) {
   const appRoot = join(tempRoot, `${profile}-${database}`)
   await copyFixture(fixtureRoot, appRoot)
   await installPackedPackage(appRoot, archive, profile)
   const installed = await inspectInstalledPackage(appRoot, profile)
-  const environment = readConsumerEnvironment(appRoot, database)
+  const environment = readConsumerEnvironment(appRoot, database, externalPostgres)
   await verifyExports(appRoot, environment)
+  await runConsumerHost(
+    appRoot,
+    environment,
+    candidateManifest.version,
+    installed.peers.typescript,
+    'configure'
+  )
+  await runCommand({
+    command: 'pnpm',
+    args: ['remove', '@adonisjs/assembler'],
+    cwd: appRoot,
+    environment: consumerLoaderEnvironment(appRoot),
+  })
+  await rm(join(appRoot, 'node_modules'), { recursive: true, force: true })
+  await rm(join(appRoot, 'pnpm-lock.yaml'), { force: true })
+  await runCommand({
+    command: 'pnpm',
+    args: ['install', '--no-frozen-lockfile'],
+    cwd: appRoot,
+    environment: consumerLoaderEnvironment(appRoot),
+  })
   await withPostgresSchema(environment, async (isolatedEnvironment, schema, client) => {
-    await runConsumerHost(appRoot, isolatedEnvironment, profile)
+    await runConsumerHost(
+      appRoot,
+      isolatedEnvironment,
+      candidateManifest.version,
+      installed.peers.typescript,
+      'runtime'
+    )
     if (schema && client) await verifyPostgresMigration(client, schema)
   })
-  typecheckPublicApi(appRoot, environment)
+  await typecheckPublicApi(appRoot, environment)
   return { appRoot, ...installed }
 }

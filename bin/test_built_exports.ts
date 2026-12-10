@@ -13,14 +13,31 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { repoRoot, tempRoot as consumerTempRoot } from './helpers/consumer/settings.ts'
+import { assertSafeTempRoot, repoRoot } from './helpers/consumer/settings.ts'
 import { runCommand } from './helpers/consumer/harness.ts'
 
 const manifest = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'))
+const environment = { ...process.env }
+delete environment.NODE_OPTIONS
+delete environment.NODE_PATH
+delete environment.TS_EXEC_PWD
 const tempRoot = await mkdtemp(join(tmpdir(), 'confirm-action-built-exports-'))
 
 try {
-  for (const [subpath, target] of Object.entries(manifest.exports) as [string, string][]) {
+  await assertSafeTempRoot(tempRoot)
+  const requiredExports = {
+    '.': './build/index.js',
+    './types': './build/src/types.js',
+    './testing': './build/src/testing/main.js',
+    './services/main': './build/services/main.js',
+    './password_confirmations_provider': './build/providers/password_confirmations_provider.js',
+  }
+  assert.deepEqual(
+    manifest.exports,
+    requiredExports,
+    'The package must retain its five public exports'
+  )
+  for (const [subpath, target] of Object.entries(requiredExports)) {
     assert.ok(target.startsWith('./build/'), `${subpath} must target a built entry`)
     const javascript = join(repoRoot, target)
     await stat(javascript)
@@ -30,10 +47,11 @@ try {
       subpath === './services/main'
         ? `import.meta.resolve(${JSON.stringify(specifier)})`
         : `await import(${JSON.stringify(specifier)})`
-    runCommand({
+    await runCommand({
       command: process.execPath,
       args: ['--input-type=module', '-e', expression],
       cwd: repoRoot,
+      environment,
     })
   }
 
@@ -41,10 +59,14 @@ try {
     import(`${manifest.name}/src/password_confirmations.ts`),
     (error: NodeJS.ErrnoException) => error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
   )
+  await assert.rejects(
+    import(`${manifest.name}/build/index.js`),
+    (error: NodeJS.ErrnoException) => error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+  )
 
   const archiveDirectory = join(tempRoot, 'archive')
   await mkdir(archiveDirectory)
-  runCommand({
+  await runCommand({
     command: 'pnpm',
     args: ['pack', '--pack-destination', archiveDirectory],
     cwd: repoRoot,
@@ -52,11 +74,12 @@ try {
   const files = await readdir(archiveDirectory)
   const [archive] = files.filter((file) => file.endsWith('.tgz'))
   assert.ok(archive, 'pnpm pack must create one archive')
-  const entries = runCommand({
+  const archiveOutput = await runCommand({
     command: 'tar',
     args: ['-tzf', join(archiveDirectory, archive)],
     cwd: repoRoot,
   })
+  const entries = archiveOutput
     .trim()
     .split('\n')
     .map((path) => path.replace(/^package\//, ''))
@@ -65,6 +88,11 @@ try {
     assert.ok(entries.includes(target.replace(/^\.\//, '').replace(/\.js$/, '.d.ts')))
   }
   for (const file of [
+    'CHANGELOG.md',
+    'build/index.js',
+    'build/index.d.ts',
+    'build/configure.js',
+    'build/configure.d.ts',
     'build/stubs/main.js',
     'build/stubs/main.d.ts',
     'build/stubs/config/password_confirmations.stub',
@@ -89,5 +117,4 @@ try {
   console.log(`Built exports and packed-file allowlist passed (${entries.length} files)`)
 } finally {
   await rm(tempRoot, { recursive: true, force: true })
-  await rm(consumerTempRoot, { recursive: true, force: true })
 }

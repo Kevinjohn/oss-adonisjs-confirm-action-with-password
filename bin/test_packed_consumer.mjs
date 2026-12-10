@@ -29,13 +29,21 @@ const hostDependencies = {
   'youch': '4.1.1',
   [name]: 'file:./candidate.tgz',
 }
-const env = { ...process.env }
+const env = { ...process.env, DB_CLIENT: 'better-sqlite3' }
 delete env.NODE_PATH
 delete env.NODE_OPTIONS
+delete env.DB_HOST
+delete env.DB_PORT
+delete env.DB_USER
+delete env.DB_PASSWORD
+delete env.PGOPTIONS
+delete env.PGSSLMODE
 
 for (const compiler of ['5.9.3', '6.0.3']) {
   const host = await realpath(await mkdtemp(join(tmpdir(), 'password-confirmations-consumer-')))
   try {
+    env.DB_DATABASE = join(host, 'db.sqlite3')
+    env.TS_EXEC_PWD = host
     if (host === repository || host.startsWith(repository + sep)) {
       throw new Error('Packed host must be outside the repository dependency ancestry')
     }
@@ -104,6 +112,19 @@ for (const compiler of ['5.9.3', '6.0.3']) {
       name,
       manifest.version,
       compiler,
+      'configure',
+    ])
+    run('pnpm', ['remove', '@adonisjs/assembler'])
+    await rm(join(host, 'node_modules'), { recursive: true, force: true })
+    await rm(join(host, 'pnpm-lock.yaml'), { force: true })
+    run('pnpm', ['install', '--no-frozen-lockfile'])
+    run(process.execPath, [
+      '--import=@poppinss/ts-exec',
+      'host.ts',
+      name,
+      manifest.version,
+      compiler,
+      'runtime',
     ])
     run('pnpm', ['exec', 'tsc', '--noEmit'])
     console.log(`isolated packed consumer ok (TypeScript ${compiler})`)
