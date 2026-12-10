@@ -13,6 +13,7 @@ import { createRequire } from 'node:module'
 
 type PostgresClient = {
   connect(): Promise<void>
+  on(event: 'error', listener: (error: Error) => void): void
   query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, string>[] }>
   end(): Promise<void>
 }
@@ -24,6 +25,9 @@ const pg = createRequire(import.meta.url)('pg') as {
     user?: string
     password?: string
     database?: string
+    connectionTimeoutMillis: number
+    statement_timeout: number
+    query_timeout: number
   }) => PostgresClient
 }
 
@@ -46,6 +50,9 @@ function createPostgresClient(environment: NodeJS.ProcessEnv) {
       user: environment.DB_USER,
       password: environment.DB_PASSWORD,
       database: environment.DB_DATABASE,
+      connectionTimeoutMillis: 10_000,
+      statement_timeout: 10_000,
+      query_timeout: 12_000,
       ...(managed ? { ssl: false, options: '' } : {}),
     })
   } finally {
@@ -62,49 +69,69 @@ function combineFailure(previous: unknown, next: unknown) {
     : next
 }
 
+async function withPostgresClient<T>(
+  environment: NodeJS.ProcessEnv,
+  action: (client: PostgresClient) => Promise<T>
+) {
+  const client = createPostgresClient(environment)
+  let connectionFailure: Error | undefined
+  client.on('error', (error) => {
+    connectionFailure = error
+  })
+  try {
+    await client.connect()
+    const result = await action(client)
+    if (connectionFailure) throw connectionFailure
+    return result
+  } finally {
+    await client.end()
+  }
+}
+
 /** Run one consumer against an empty, disposable PostgreSQL schema. */
 export async function withPostgresSchema<T>(
   environment: NodeJS.ProcessEnv,
-  action: (
-    environment: NodeJS.ProcessEnv,
-    schema: string | undefined,
-    client: PostgresClient | undefined
-  ) => Promise<T>
+  action: (environment: NodeJS.ProcessEnv) => Promise<T>
 ): Promise<T> {
-  if (environment.DB_CLIENT !== 'pg') return action(environment, undefined, undefined)
+  if (environment.DB_CLIENT !== 'pg') return action(environment)
 
   const schema = `confirm_action_consumer_${randomUUID().replaceAll('-', '')}`
-  const client = createPostgresClient(environment)
-  await client.connect()
-  let created = false
+  const owner = randomUUID()
+  let creationAttempted = false
   let result!: T
-  let failure
+  let failure: unknown
   try {
-    const { rows } = await client.query('SHOW server_version_num')
-    const major = Math.floor(Number(rows[0].server_version_num) / 10_000)
-    assert.equal(major, 16, `The PostgreSQL consumer gate needs PostgreSQL 16; found ${major}`)
-    await client.query(`CREATE SCHEMA "${schema}"`)
-    created = true
+    await withPostgresClient(environment, async (client) => {
+      const { rows } = await client.query('SHOW server_version_num')
+      const major = Math.floor(Number(rows[0].server_version_num) / 10_000)
+      assert.equal(major, 16, `The PostgreSQL consumer gate needs PostgreSQL 16; found ${major}`)
+      creationAttempted = true
+      // The ownership marker commits with CREATE, even if the acknowledgement is lost.
+      await client.query(`CREATE SCHEMA "${schema}"; COMMENT ON SCHEMA "${schema}" IS '${owner}'`)
+    })
     console.log(`Created isolated PostgreSQL schema: ${schema}`)
-    result = await action(
-      { ...environment, PGOPTIONS: `-c search_path=${schema}`, DB_SCHEMA: schema },
-      schema,
-      client
-    )
+    result = await action({
+      ...environment,
+      PGOPTIONS: `-c search_path=${schema}`,
+      DB_SCHEMA: schema,
+    })
+    await withPostgresClient(environment, (client) => verifyPostgresMigration(client, schema))
   } catch (error) {
     failure = error
   }
 
   try {
-    if (created) {
-      await client.query(`DROP SCHEMA "${schema}" CASCADE`)
-      console.log(`Removed isolated PostgreSQL schema: ${schema}`)
+    if (creationAttempted) {
+      await withPostgresClient(environment, async (client) => {
+        const { rows } = await client.query(
+          "SELECT obj_description(oid, 'pg_namespace') AS owner FROM pg_namespace WHERE nspname = $1",
+          [schema]
+        )
+        if (rows[0]?.owner !== owner) return
+        await client.query(`DROP SCHEMA "${schema}" CASCADE`)
+        console.log(`Removed isolated PostgreSQL schema: ${schema}`)
+      })
     }
-  } catch (error) {
-    failure = combineFailure(failure, error)
-  }
-  try {
-    await client.end()
   } catch (error) {
     failure = combineFailure(failure, error)
   }
@@ -113,7 +140,7 @@ export async function withPostgresSchema<T>(
 }
 
 /** Confirm the consumer migrations created the package and Account Kit tables in this schema. */
-export async function verifyPostgresMigration(client: PostgresClient, schema: string) {
+async function verifyPostgresMigration(client: PostgresClient, schema: string) {
   const { rows } = await client.query(
     'SELECT tablename FROM pg_tables WHERE schemaname = $1 ORDER BY tablename',
     [schema]

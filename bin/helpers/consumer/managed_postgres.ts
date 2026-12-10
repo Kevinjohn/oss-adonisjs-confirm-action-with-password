@@ -10,8 +10,8 @@
 import { randomUUID } from 'node:crypto'
 
 export const clusterInUse =
-  'The bin/pg.sh cluster is already running for another run. Stop it with `pnpm pg:stop`, or ' +
-  'set CONSUMER_PG_EXTERNAL=1 and DB_* to use a server you manage.'
+  'The selected PostgreSQL container is in use. Wait for its run to finish, set a distinct ' +
+  'PG_CONTAINER_NAME and DB_PORT, or use CONSUMER_PG_EXTERNAL=1 and DB_* for a server you manage.'
 
 /** A unique selector lets cleanup remove only the container created by this invocation. */
 export function managedPostgresInvocation() {

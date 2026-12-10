@@ -14,7 +14,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, sep } from 'node:path'
 import { copyFixture } from './fixture.ts'
 import { runCommand } from './harness.ts'
-import { verifyPostgresMigration, withPostgresSchema } from './postgres.ts'
+import { withPostgresSchema } from './postgres.ts'
 import {
   type Database,
   type Profile,
@@ -304,7 +304,7 @@ export async function runConsumerApp(
     environment: consumerLoaderEnvironment(appRoot),
   })
   const runtimeInstall = await inspectInstalledPackage(appRoot, profile, 'runtime')
-  await withPostgresSchema(environment, async (isolatedEnvironment, schema, client) => {
+  await withPostgresSchema(environment, async (isolatedEnvironment) => {
     await runConsumerHost(
       appRoot,
       isolatedEnvironment,
@@ -312,7 +312,6 @@ export async function runConsumerApp(
       runtimeInstall.peers.typescript,
       'runtime'
     )
-    if (schema && client) await verifyPostgresMigration(client, schema)
   })
   await typecheckPublicApi(appRoot, environment)
   return { appRoot, ...runtimeInstall }

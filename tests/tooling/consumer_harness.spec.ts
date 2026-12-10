@@ -21,11 +21,13 @@ test('interrupt waits for a TERM-resistant descendant after the command leader e
     await writeFile(
       join(directory, 'command.mjs'),
       `import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { renameSync, writeFileSync } from 'node:fs'
 const supervisor = process.ppid
 const descendant = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); process.send('ready'); setTimeout(() => process.exit(0), 8000)"], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
 descendant.once('message', () => {
-  writeFileSync(process.env.READY_FILE, JSON.stringify({ group: process.pid, pid: descendant.pid }))
+  const ready = process.env.READY_FILE
+  writeFileSync(ready + '.pending', JSON.stringify({ group: process.pid, pid: descendant.pid }))
+  renameSync(ready + '.pending', ready)
   process.kill(supervisor, 'SIGTERM')
 })\n`
     )
@@ -67,9 +69,9 @@ descendant.once('message', () => {
     assert.isTrue(Number.isInteger(ready.pid) && ready.pid > 1)
     group = ready.group
     const result = await collectExit(runner, output)
+    if (result.text.includes('command group exited before caller cleanup')) group = undefined
     assert.equal(result.code, 143, result.text)
     assert.include(result.text, 'command group exited before caller cleanup')
-    group = undefined
   } finally {
     if (group && process.platform !== 'win32') {
       try {
@@ -99,6 +101,31 @@ test('a missing command reports the spawn failure', async ({ assert }) => {
       }),
     /could not start.*ENOENT/
   )
+})
+
+test('a successful leader cannot leave an owned descendant running', async ({ assert }) => {
+  const descendant = `
+    process.on('SIGTERM', () => {})
+    process.send('ready')
+    setTimeout(() => process.exit(0), 4000)
+  `
+  const leader = `
+    const { spawn } = require('node:child_process')
+    const child = spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    })
+    child.once('message', () => {
+      process.stdout.write(String(child.pid), () => process.exit(0))
+    })
+  `
+  const output = await runCommand({
+    command: process.execPath,
+    args: ['-e', leader],
+    cwd: repoRoot,
+  })
+  const pid = Number(output.trim())
+  assert.isTrue(Number.isInteger(pid) && pid > 1)
+  assert.throws(() => process.kill(pid, 0), /ESRCH/)
 })
 
 test('interrupt leaves time for the PostgreSQL launcher to finish cleanup', async ({ assert }) => {

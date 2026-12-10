@@ -46,6 +46,16 @@ Run the repository scripts, not the bare tools. They carry the flags used by CI.
 | `pnpm build`         | Runs `pnpm lint`, compiles to `build/`, emits types and copies stubs |
 | `pnpm release`       | Runs the full release verification checks                            |
 
+`pnpm test:built-exports` verifies built ESM exports, declarations, and the packed file list after
+`pnpm build`. `pnpm test:consumer` builds and installs the archive in isolated apps and accepts
+`--profile=floor|latest|all` and `--database=sqlite|pg|all`; both default to `all`.
+
+For managed PostgreSQL 16 consumer runs, set `DB_PORT` and `PG_CONTAINER_NAME` when using a
+non-default endpoint. Run each concurrent gate in its own worktree so builds cannot overwrite each
+other. To use an existing server, set `CONSUMER_PG_EXTERNAL=1` and provide `DB_HOST`, `DB_PORT`,
+`DB_USER`, `DB_PASSWORD`, and `DB_DATABASE`. The supplied role must be able to create and drop a
+short-lived schema in that database.
+
 Run `pnpm test:pg` with Docker to start a loopback-only PostgreSQL 16 container, run the
 coverage suite, and remove the container and its volume on exit. Arguments are forwarded to
 the test runner and coverage thresholds still apply. For concurrent runs, set both `DB_PORT`

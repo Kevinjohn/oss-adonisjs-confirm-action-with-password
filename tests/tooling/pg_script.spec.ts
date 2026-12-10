@@ -854,6 +854,10 @@ test('consumer cleanup selects only its invocation owned PostgreSQL container', 
   )
   assert.ok(await readFile(fixture.created, 'utf8'))
 
+  const manualStop = await run(fixture, 'stop')
+  assert.equal(manualStop.code, 0, manualStop.text)
+  assert.ok(await readFile(fixture.created, 'utf8'), 'manual stop removed a consumer container')
+
   fixture.env.PG_INVOCATION_ID = 'losing-invocation'
   const loser = await run(fixture, 'consumer-stop')
   const afterLoser = await readFile(fixture.dockerLog, 'utf8')

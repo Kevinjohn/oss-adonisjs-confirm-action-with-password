@@ -150,7 +150,9 @@ export async function runCommand({
     }, timeoutMs)
     child.once('error', (error) => finish(error))
     child.once('close', () => {
-      if (!stopping) finish()
+      if (stopping) return
+      if (commandGroupIsAlive(child)) stop()
+      else finish()
     })
   })
   const output = stdout + stderr

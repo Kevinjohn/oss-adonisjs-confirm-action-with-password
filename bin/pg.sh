@@ -26,6 +26,8 @@ case "$command" in
   test) shift ;;
   *) fail 'Usage: pg.sh {start|stop|test [arguments]}' ;;
 esac
+container_mode="$command"
+if [ "$consumer_lifecycle" = true ]; then container_mode=consumer; fi
 [[ "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$ ]] || fail 'PG_CONTAINER_NAME must be a Docker container name'
 cd "$root"
 
@@ -223,7 +225,7 @@ if [ "$command" = stop ]; then
   lookup_status=0
   if [ "$consumer_lifecycle" = true ]; then
     capture_tracked_output 10 docker container ls -aq --no-trunc --filter "label=$owner_label=$root" \
-      --filter "label=$invocation_label=$invocation_id" || lookup_status=$?
+      --filter "label=$invocation_label=$invocation_id" --filter "label=$mode_label=consumer" || lookup_status=$?
     if [ "$lookup_status" -ne 0 ]; then exit "$lookup_status"; fi
     if [ -n "$lookup_results" ]; then
       while IFS= read -r id; do [ -z "$id" ] || run_tracked_command 10 docker container rm -fv "$id"; done <<<"$lookup_results"
@@ -256,7 +258,7 @@ create_output="$(mktemp "${TMPDIR:-/tmp}/confirm-action-postgres-create.XXXXXX")
 create_status=0
 run_tracked_command 60 docker container create --pull=never --name "$name" \
   --label "$owner_label=$root" --label "$invocation_label=$invocation_id" \
-  --label "$mode_label=$command" --publish "127.0.0.1:$port:5432" \
+  --label "$mode_label=$container_mode" --publish "127.0.0.1:$port:5432" \
   --env POSTGRES_USER=package_test --env POSTGRES_PASSWORD=package_test \
   --env POSTGRES_DB=package_test postgres:16 >"$create_output" || create_status=$?
 if [ "$create_status" -ne 0 ]; then exit "$create_status"; fi
