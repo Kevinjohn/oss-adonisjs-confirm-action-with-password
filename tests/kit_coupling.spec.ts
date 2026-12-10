@@ -50,8 +50,9 @@ test.group('Account Kit coupling canary', (group) => {
 
   test('the Kit tables still have every column the package reads', async ({ assert }) => {
     for (const [table, columns] of Object.entries(KIT_READS)) {
-      const info: { name: string }[] = await fixture.db.rawQuery(`pragma table_info(${table})`)
-      const present = info.map((column) => column.name)
+      const present = Object.keys(
+        await fixture.db.connection().getWriteClient().table(table).columnInfo()
+      )
       for (const column of columns) {
         assert.include(
           present,
@@ -59,6 +60,31 @@ test.group('Account Kit coupling canary', (group) => {
           `KIT COUPLING: Account Kit no longer has ${table}.${column}; password confirmations would stop ${column === 'password' ? 'verifying passwords' : table === 'users' ? 'finding the account’s password hash' : 'binding to sign-ins'}.`
         )
       }
+    }
+    if (fixture.db.connection().dialect.name === 'postgres') {
+      const foreignKey = await fixture.db
+        .from('information_schema.referential_constraints as fk')
+        .join('information_schema.key_column_usage as source', (join) => {
+          join.on('source.constraint_schema', 'fk.constraint_schema')
+          join.on('source.constraint_name', 'fk.constraint_name')
+        })
+        .join('information_schema.key_column_usage as target', (join) => {
+          join.on('target.constraint_schema', 'fk.unique_constraint_schema')
+          join.on('target.constraint_name', 'fk.unique_constraint_name')
+        })
+        .whereRaw('fk.constraint_schema = current_schema()')
+        .where({
+          'source.table_name': 'password_confirmations',
+          'source.column_name': 'account_session_id',
+        })
+        .select('target.table_name', 'target.column_name', 'fk.delete_rule')
+        .first()
+      assert.deepEqual(foreignKey, {
+        table_name: 'account_sessions',
+        column_name: 'id',
+        delete_rule: 'CASCADE',
+      })
+      return
     }
     const foreignKeys: { from: string; table: string; to: string; on_delete: string }[] =
       await fixture.db.rawQuery(`pragma foreign_key_list(password_confirmations)`)

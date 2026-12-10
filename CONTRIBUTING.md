@@ -61,6 +61,16 @@ The preview and build generate their own API input. Keep generated output out of
 `pnpm check:changed` selects both `docs:check` and `docs:build` when Markdown, site configuration,
 or other documentation inputs change. With `--static`, it still checks Markdown and skips the site build.
 
+Run `pnpm test:pg` with Docker to start a loopback-only PostgreSQL 16 container, run the
+coverage suite, and remove the container and its volume on exit. Arguments are forwarded to
+the test runner and coverage thresholds still apply. Set `DB_PORT` (default `55434`) or
+`PG_CONTAINER_NAME` (default `confirm-action-password-pg16`) to avoid collisions.
+
+For repeated runs, use `pnpm pg:start`, then `DB_CLIENT=pg DB_PORT=55434 pnpm quick:test`,
+and finish with `pnpm pg:stop`. When connecting to an existing PostgreSQL test
+database, set `DB_CLIENT=pg`, `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and
+`DB_DATABASE`. The test role needs permission to create schemas. SQLite remains the default.
+
 ## Code layout
 
 - `src/` holds the confirmation service, configuration helper, errors, intent hashing and types.

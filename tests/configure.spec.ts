@@ -346,7 +346,16 @@ test.group('configure', () => {
         assert.match(confirmations[0].name, /^database\/migrations\/prior\//)
         assert.equal(confirmations[0].status, 'migrated')
         assert.isTrue(await fixture.db.connection().schema.hasTable('password_confirmations'))
-        assert.deepEqual(await fixture.db.rawQuery('PRAGMA foreign_keys'), [{ foreign_keys: 1 }])
+        if (fixture.db.connection().dialect.name === 'better-sqlite3') {
+          assert.deepEqual(await fixture.db.rawQuery('PRAGMA foreign_keys'), [{ foreign_keys: 1 }])
+        } else {
+          const constraints = await fixture.db
+            .from('information_schema.referential_constraints')
+            .whereRaw('constraint_schema = current_schema()')
+            .where('constraint_name', 'password_confirmations_account_session_id_foreign')
+            .firstOrFail()
+          assert.equal(constraints.delete_rule, 'CASCADE')
+        }
         await ignitor
           .ace()
           .handle([

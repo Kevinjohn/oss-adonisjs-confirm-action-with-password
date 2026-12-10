@@ -31,6 +31,9 @@ import type {
 const packageRoot = new URL('../', import.meta.url)
 const self = '@kevinjohn/adonisjs-confirm-action-with-password'
 
+/** Identifies the database driver selected for this test run. */
+export const testDatabaseClient = process.env.DB_CLIENT ?? 'better-sqlite3'
+
 /** Resolves this package's own specifiers to source, everything else normally. */
 const importFixtureModule = (specifier: string) => {
   if (specifier === self) return import(new URL('index.ts', packageRoot).href)
@@ -205,13 +208,22 @@ export async function bootFixture(
     strategy?: 'session' | 'access_tokens'
     hostProfile?: boolean
     sharedRoot?: string
+    reuseDatabase?: boolean
+    maxConnections?: number
     prepareMigrations?: (root: string) => Promise<void>
   } = {}
 ): Promise<Fixture> {
+  if (testDatabaseClient !== 'pg' && testDatabaseClient !== 'better-sqlite3') {
+    throw new Error(`Unsupported test database client: ${testDatabaseClient}`)
+  }
   const tokens = options.strategy === 'access_tokens'
   const { root } = options.sharedRoot
     ? { root: options.sharedRoot }
     : await prepareConfiguredAppRoot(options.hostProfile)
+  const schema =
+    testDatabaseClient === 'pg'
+      ? 'test_' + createHash('sha256').update(root).digest('hex').slice(0, 32)
+      : undefined
   await options.prepareMigrations?.(root)
   const mail = captureNotifications()
   const urlTokens: string[] = []
@@ -238,32 +250,46 @@ export async function bootFixture(
       },
       config: {
         database: {
-          connection: 'sqlite',
+          connection: 'test',
           connections: {
-            sqlite: {
-              client: 'better-sqlite3',
-              connection: { filename: join(root, 'db.sqlite3') },
-              useNullAsDefault: true,
-              ...(options.hostProfile
-                ? {
-                    pool: {
-                      min: 1,
-                      max: 1,
-                      acquireTimeoutMillis: 5000,
-                      afterCreate(
-                        connection: { pragma: (sql: string) => void },
-                        done: (error: Error | null, connection: unknown) => void
-                      ) {
-                        connection.pragma('foreign_keys = ON')
-                        connection.pragma('journal_mode = WAL')
-                        connection.pragma('busy_timeout = 1000')
-                        done(null, connection)
-                      },
-                    },
-                  }
-                : {}),
-              migrations: { paths: ['database/migrations'] },
-            },
+            test: schema
+              ? {
+                  client: 'pg',
+                  connection: {
+                    host: process.env.DB_HOST ?? '127.0.0.1',
+                    port: Number(process.env.DB_PORT ?? 5432),
+                    user: process.env.DB_USER ?? 'package_test',
+                    password: process.env.DB_PASSWORD ?? 'package_test',
+                    database: process.env.DB_DATABASE ?? 'package_test',
+                  },
+                  searchPath: [schema],
+                  pool: { min: 0, max: options.maxConnections ?? (options.hostProfile ? 1 : 10) },
+                  migrations: { paths: ['database/migrations'] },
+                }
+              : {
+                  client: 'better-sqlite3',
+                  connection: { filename: join(root, 'db.sqlite3') },
+                  useNullAsDefault: true,
+                  ...(options.hostProfile
+                    ? {
+                        pool: {
+                          min: 1,
+                          max: 1,
+                          acquireTimeoutMillis: 5000,
+                          afterCreate(
+                            connection: { pragma: (sql: string) => void },
+                            done: (error: Error | null, connection: unknown) => void
+                          ) {
+                            connection.pragma('foreign_keys = ON')
+                            connection.pragma('journal_mode = WAL')
+                            connection.pragma('busy_timeout = 1000')
+                            done(null, connection)
+                          },
+                        },
+                      }
+                    : {}),
+                  migrations: { paths: ['database/migrations'] },
+                },
           },
         },
         limiter: options.hostProfile
@@ -304,10 +330,34 @@ export async function bootFixture(
   await app.init()
   await app.boot()
   const db = await app.container.make('lucid.db')
-  const { MigrationRunner } = await import('@adonisjs/lucid/migration')
-  const migrator = new MigrationRunner(db, app, { direction: 'up', dryRun: false })
-  await migrator.run()
-  if (migrator.error) throw migrator.error
+  let ownedSchema: string | undefined
+  async function close() {
+    try {
+      if (ownedSchema) await db.rawQuery('DROP SCHEMA ?? CASCADE', [ownedSchema])
+    } finally {
+      await app.terminate()
+      if (!options.sharedRoot) await rm(root, { recursive: true, force: true })
+    }
+  }
+  try {
+    if (schema && !options.reuseDatabase) {
+      await db.rawQuery('CREATE SCHEMA ??', [schema])
+      ownedSchema = schema
+    }
+    const { MigrationRunner } = await import('@adonisjs/lucid/migration')
+    const migrator = new MigrationRunner(db, app, { direction: 'up', dryRun: false })
+    await migrator.run()
+    if (migrator.error) throw migrator.error
+  } catch (error) {
+    try {
+      await close()
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Fixture migration and cleanup both failed', {
+        cause: error,
+      })
+    }
+    throw error
+  }
   const kit = await app.container.make(AccountKit)
   const hash = await app.container.make('hash')
   const limiter = await app.container.make('limiter.manager')
@@ -351,9 +401,6 @@ export async function bootFixture(
       )
       return credential
     },
-    async close() {
-      await app.terminate()
-      if (!options.sharedRoot) await rm(root, { recursive: true, force: true })
-    },
+    close,
   }
 }

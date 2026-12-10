@@ -309,11 +309,15 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.3', (group) => {
     }
     await confirmations.confirmPassword(input, { ...request, password: PW })
     const client = fixture.db.connection().getWriteClient()
-    const deletes: { sql: string; bindings: readonly unknown[] }[] = []
+    const deletes: { sql: string; bindings: number[] }[] = []
     const transactions: string[] = []
     const capture = (query: { sql: string; bindings?: readonly unknown[] }) => {
       if (/^delete\b/i.test(query.sql)) {
-        deletes.push({ sql: query.sql, bindings: query.bindings ?? [] })
+        const bindings = [...(query.bindings ?? [])]
+        if (!bindings.every((binding) => typeof binding === 'number')) {
+          throw new Error('Prune binds only epoch millisecond cutoffs')
+        }
+        deletes.push({ sql: query.sql, bindings })
       } else if (/^(begin|start transaction|savepoint)\b/i.test(query.sql)) {
         transactions.push(query.sql)
       }
@@ -329,9 +333,21 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.3', (group) => {
     // Each delete commits on its own, so prune never holds one delete's locks during the next.
     assert.deepEqual(transactions, [])
     for (const { sql, bindings } of deletes) {
-      const plan = await fixture.db.rawQuery(`EXPLAIN QUERY PLAN ${sql}`, [...bindings])
-      const steps = (plan as { detail: string }[]).map((step) => step.detail)
-      assert.notInclude(steps.join('\n'), 'SCAN password_confirmations', sql)
+      if (fixture.db.connection().dialect.name === 'postgres') {
+        // With four rows PostgreSQL can prefer a sequential scan. Check that the predicate
+        // admits an index-backed plan without depending on the planner's cost estimates.
+        await fixture.db.transaction(async (trx) => {
+          await trx.rawQuery('SET LOCAL enable_seqscan = off')
+          // Knex emitted PostgreSQL's native placeholders. rawQuery expects Knex placeholders.
+          const plan = await trx.rawQuery(`EXPLAIN ${sql.replace(/\$\d+/g, '?')}`, [...bindings])
+          const steps = plan.rows.map((step: { 'QUERY PLAN': string }) => step['QUERY PLAN'])
+          assert.match(steps.join('\n'), /password_confirmations_(?:consumed|expires)_at_index/)
+        })
+      } else {
+        const plan = await fixture.db.rawQuery(`EXPLAIN QUERY PLAN ${sql}`, [...bindings])
+        const steps = (plan as { detail: string }[]).map((step) => step.detail)
+        assert.notInclude(steps.join('\n'), 'SCAN password_confirmations', sql)
+      }
     }
   })
 
@@ -455,8 +471,12 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.3', (group) => {
       const error = await row()
         .update(invalid)
         .catch((failure: unknown) => failure)
-      assert.propertyVal(error, 'code', 'SQLITE_CONSTRAINT_CHECK')
-      assert.include((error as Error).message, rule)
+      if (fixture.db.connection().dialect.name === 'postgres') {
+        assert.propertyVal(error, 'code', '23514')
+      } else {
+        assert.propertyVal(error, 'code', 'SQLITE_CONSTRAINT_CHECK')
+        assert.include((error as Error).message, rule)
+      }
       assert.deepEqual(await row().firstOrFail(), issued)
     }
   })

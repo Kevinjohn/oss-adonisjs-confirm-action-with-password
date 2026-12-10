@@ -130,7 +130,8 @@ async function readFixtureAccount(): Promise<Account> {
 
 test.group('Revocation: every Account Kit path kills outstanding confirmations', (group) => {
   group.setup(async () => {
-    fixture = await bootFixture()
+    // The connection-acquisition race below reserves the only pool slot for the spend.
+    fixture = await bootFixture({ maxConnections: 1 })
     return () => fixture.close()
   })
   group.each.timeout(30_000)
@@ -338,7 +339,7 @@ test.group('Account Kit effective idle expiry revokes confirmations', (group) =>
       .where('id', confirmationId)
       .firstOrFail()
     assert.isNull(row.consumed_at)
-    assert.isAbove(new Date(row.expires_at).getTime(), Date.now())
+    assert.isAbove(Number(row.expires_at), Date.now())
     const session = await fixture.db.from('account_sessions').where('id', sessionId).firstOrFail()
     assert.isAbove(new Date(session.expires_at).getTime(), Date.now())
     assert.isBelow(new Date(session.last_seen_at).getTime(), Date.now() - 30 * 24 * 60 * 60 * 1000)
