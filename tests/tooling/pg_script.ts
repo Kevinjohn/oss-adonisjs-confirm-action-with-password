@@ -44,6 +44,7 @@ async function makeFixture(
     waitForPull?: boolean
     partialCreateBeforeWait?: boolean
     daemonUnavailable?: boolean
+    expireCreateDeadline?: boolean
     signalDuringTestLaunch?: boolean
     lingeringDescendant?: boolean
     retireProcessGroup?: boolean
@@ -241,6 +242,14 @@ async function makeFixture(
     )
     fixture.env.BASH_ENV = bashEnv
   }
+  if (options.expireCreateDeadline) {
+    const bashEnv = path.join(directory, 'bash-env')
+    await writeFile(
+      bashEnv,
+      'sleep() { if [[ -e "$MOCK_CREATE_STARTED" ]]; then SECONDS=$((SECONDS + 60)); fi; builtin sleep 0.1; }\n'
+    )
+    fixture.env.BASH_ENV = bashEnv
+  }
   return fixture
 }
 
@@ -350,6 +359,30 @@ test('cancels a blocked create and removes its partial container by invocation l
   assert.notMatch(dockerLog, /container start/)
   await assert.rejects(() => readFile(fixture.created), /ENOENT/)
   await assert.rejects(() => readFile(fixture.releaseCreate), /ENOENT/)
+}).timeout(10_000)
+
+test('bounds a stalled container create and cleans up its child and partial container', async ({
+  cleanup,
+  assert,
+}) => {
+  const fixture = await makeFixture(cleanup, {
+    waitForCreate: true,
+    partialCreateBeforeWait: true,
+    expireCreateDeadline: true,
+  })
+  const { child, output } = await start(fixture)
+  await waitForFile(fixture.createStarted)
+  const dockerPidContents = await readFile(fixture.dockerChildPid, 'utf8')
+  const dockerPid = Number(dockerPidContents.trim())
+  const result = await collectExit(child, output)
+  const dockerLog = await readFile(fixture.dockerLog, 'utf8')
+  assert.equal(result.code, 124, result.text)
+  assert.match(result.text, /Docker container create timed out after 60s/)
+  assert.isFalse(await isAlive(dockerPid))
+  assert.match(dockerLog, /container rm -fv fixture-container/)
+  assert.notMatch(dockerLog, /container start/)
+  assert.notMatch(result.text, /Cleanup failed|Usage:/)
+  await assert.rejects(() => readFile(fixture.created), /ENOENT/)
 }).timeout(10_000)
 
 test('does not remove a same-name container it did not create and stop ignores an invalid port', async ({

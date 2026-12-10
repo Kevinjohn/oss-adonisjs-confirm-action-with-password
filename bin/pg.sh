@@ -35,6 +35,7 @@ child=''
 create_output=''
 pending_signal=''
 launching_command=false
+retiring_child=false
 
 # ShellCheck does not follow the EXIT trap into this function.
 # shellcheck disable=SC2329
@@ -58,32 +59,59 @@ signal_status() {
 }
 
 run_tracked_command() {
-  local result
+  local result timeout='' started=0 tracked_pid
+  if [[ "${1:-}" =~ ^[0-9]+$ ]]; then timeout=$1; shift; fi
   launching_command=true
   "$@" &
   child=$!
+  tracked_pid=$child
   launching_command=false
+  result=0
   if [ -n "$pending_signal" ]; then exit "$(signal_status "$pending_signal")"; fi
-  if wait "$child"; then result=0; else result=$?; fi
+  if [ -n "$timeout" ]; then
+    started=$SECONDS
+    while jobs -pr | grep -Fx "$child" >/dev/null; do
+      if (( SECONDS - started >= timeout )); then
+        echo "Docker container create timed out after ${timeout}s" >&2
+        result=124
+        break
+      fi
+      sleep 0.1
+    done
+  fi
+  if [ -z "$timeout" ] || ! [ "$result" = 124 ]; then
+    if wait "$tracked_pid"; then result=0; else result=$?; fi
+  else
+    if ! reap_child_group; then
+      echo "Cleanup failed for PostgreSQL command process group $child" >&2
+      exit 124
+    fi
+    wait "$tracked_pid" 2>/dev/null || true
+  fi
   if ! reap_child_group; then
     echo "Cleanup failed for PostgreSQL test process group $child" >&2
     if [ "$result" -eq 0 ]; then result=1; fi
     exit "$result"
   fi
+  if [ -n "$pending_signal" ]; then result=$(signal_status "$pending_signal"); fi
   return "$result"
 }
 
 reap_child_group() {
-  local attempt
+  local attempt retiring_pid
   if [ -z "$child" ]; then return 0; fi
+  retiring_pid=$child
+  retiring_child=true
   if ! kill -0 -- "-$child" 2>/dev/null; then
     child=''
+    retiring_child=false
     return 0
   fi
   kill -TERM -- "-$child" 2>/dev/null || true
   for ((attempt = 0; attempt < 50; attempt++)); do
     if ! kill -0 -- "-$child" 2>/dev/null; then
       child=''
+      retiring_child=false
       return 0
     fi
     sleep 0.1
@@ -93,18 +121,21 @@ reap_child_group() {
     for ((attempt = 0; attempt < 50; attempt++)); do
       if ! kill -0 -- "-$child" 2>/dev/null; then
         child=''
+        retiring_child=false
         return 0
       fi
       sleep 0.1
     done
   fi
+  child="$retiring_pid"
+  retiring_child=false
   return 1
 }
 
 # ShellCheck does not follow the signal traps into this function.
 # shellcheck disable=SC2329
 handle_signal() {
-  if [ "$launching_command" = true ]; then
+  if [ "$launching_command" = true ] || [ "$retiring_child" = true ]; then
     if [ -z "$pending_signal" ]; then pending_signal="$1"; fi
   else
     exit "$(signal_status "$1")"
@@ -155,7 +186,7 @@ fi
 create_output="$(mktemp "${TMPDIR:-/tmp}/confirm-action-postgres-create.XXXXXX")" ||
   fail 'Could not create temporary Docker output file'
 create_status=0
-run_tracked_command docker container create --pull=never --name "$name" \
+run_tracked_command 60 docker container create --pull=never --name "$name" \
   --label "$owner_label=$root" --label "$invocation_label=$invocation_id" \
   --label "$mode_label=$command" --publish "127.0.0.1:$port:5432" \
   --env POSTGRES_USER=package_test --env POSTGRES_PASSWORD=package_test \
