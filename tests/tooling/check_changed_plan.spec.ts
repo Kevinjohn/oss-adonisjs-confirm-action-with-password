@@ -94,6 +94,17 @@ test('--static selects the PostgreSQL integration spec instead of the full suite
   )
 })
 
+test('--static omits a deleted PostgreSQL integration fallback', ({ assert }) => {
+  const plan = planChangedChecks(
+    [
+      ...makeChangedPaths('src/password_confirmations.ts'),
+      { path: 'tests/postgres.spec.ts', deleted: true },
+    ],
+    { postgres: true, static: true }
+  )
+  assert.isUndefined(plan.find((step) => step.label === 'PostgreSQL tests'))
+})
+
 test('a PostgreSQL-only spec requires a configured database and reports its own executed tests', ({
   assert,
 }) => {

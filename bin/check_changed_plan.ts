@@ -81,9 +81,18 @@ export function planChangedChecks(
   const shouldRunFullSuite = specs.length < changes.length
   const packageChanged = paths.some((path) => !isOutsidePackage(path))
   const postgresTargets = [...postgresRunSpecs, ...postgresSpecs]
+  const postgresIntegrationSpec = 'tests/postgres.spec.ts'
+  const deletedPostgresIntegrationSpec = changes.some(
+    ({ path, deleted }) => path === postgresIntegrationSpec && deleted
+  )
   const postgresStaticFallback =
-    postgres && staticOnly && shouldRunFullSuite && packageChanged && postgresTargets.length === 0
-      ? ['tests/postgres.spec.ts']
+    postgres &&
+    staticOnly &&
+    shouldRunFullSuite &&
+    packageChanged &&
+    postgresTargets.length === 0 &&
+    !deletedPostgresIntegrationSpec
+      ? [postgresIntegrationSpec]
       : []
   const documentationChanged = paths.some(isDocumentationInput)
   const formatAll = paths.some((path) => formatterInputs.some((input) => input.test(path)))
