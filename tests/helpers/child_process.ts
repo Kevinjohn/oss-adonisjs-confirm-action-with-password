@@ -1,5 +1,5 @@
 import { once } from 'node:events'
-import type { ChildProcess } from 'node:child_process'
+import { execFileSync, type ChildProcess } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 
 /** Collect a child's stdout and stderr as it runs. */
@@ -41,19 +41,36 @@ export async function isAlive(pid: number): Promise<boolean> {
 }
 
 /** Stable identity for a PID while it is alive, used before fallback cleanup signals. */
-export async function processIdentity(
-  pid: number,
-  procRoot = '/proc'
-): Promise<string | undefined> {
+export async function processIdentity(pid: number, procRoot?: string): Promise<string | undefined> {
   try {
-    const stat = await readFile(`${procRoot}/${pid}/stat`, 'utf8')
+    const stat = await readFile(`${procRoot ?? '/proc'}/${pid}/stat`, 'utf8')
     const fields = stat
       .slice(stat.lastIndexOf(')') + 2)
       .trim()
       .split(/\s+/)
     return fields[19]
   } catch (error) {
+    if (procRoot !== undefined) return undefined
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined
+    try {
+      const identity = execFileSync('ps', ['-o', 'lstart=,command=', '-p', String(pid)], {
+        encoding: 'utf8',
+      }).trim()
+      return identity || undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+
+/** Process group for a live PID, using the POSIX `ps` interface on Linux and macOS. */
+export function processGroup(pid: number): number | undefined {
+  try {
+    const group = Number(
+      execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }).trim()
+    )
+    return Number.isSafeInteger(group) && group > 1 ? group : undefined
+  } catch {
     return undefined
   }
 }

@@ -15,12 +15,14 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from '@japa/runner'
+import { registerCancellationCleanup } from '../helpers/cancellation.ts'
 import {
   collectExit,
   isAlive,
   captureChildOutput,
   waitForFile,
   waitForPid,
+  processGroup,
   processIdentity,
 } from '../helpers/child_process.ts'
 import { fileURLToPath } from 'node:url'
@@ -35,61 +37,51 @@ const activeChildren = new Set<{
   closed: Promise<void>
 }>()
 let suiteCancellationStarted = false
-
-for (const [signal, status] of [
-  ['SIGTERM', 143],
-  ['SIGINT', 130],
-  ['SIGHUP', 129],
-] as const) {
-  process.on(signal, () => {
-    if (suiteCancellationStarted) return
-    suiteCancellationStarted = true
-    void (async () => {
-      const ownedChildren = [...activeChildren]
-      for (const owned of ownedChildren) {
-        const pid = owned.child.pid
-        if (!pid) continue
-        const expected = await owned.identity
-        if (
-          expected
-            ? (await processIdentity(pid)) !== expected
-            : owned.child.exitCode !== null || owned.child.signalCode !== null
-        ) {
-          continue
-        }
-        try {
-          process.kill(-pid, signal)
-        } catch {
-          try {
-            owned.child.kill(signal)
-          } catch {}
-        }
-      }
-      await Promise.all(
-        ownedChildren.map((owned) =>
-          Promise.race([owned.closed, new Promise<void>((resolve) => setTimeout(resolve, 15_000))])
-        )
-      )
-      for (const owned of ownedChildren) {
-        const pid = owned.child.pid
-        if (!pid || owned.child.exitCode !== null || owned.child.signalCode !== null) continue
-        const expected = await owned.identity
-        if (expected && (await processIdentity(pid)) !== expected) continue
-        try {
-          process.kill(-pid, 'SIGKILL')
-        } catch {
-          try {
-            owned.child.kill('SIGKILL')
-          } catch {}
-        }
-      }
-      await Promise.all(
-        [...activeFixtures].map((directory) => rm(directory, { recursive: true, force: true }))
-      )
-      process.exit(status)
-    })()
-  })
-}
+registerCancellationCleanup(async () => {
+  if (suiteCancellationStarted) return
+  suiteCancellationStarted = true
+  const ownedChildren = [...activeChildren]
+  for (const owned of ownedChildren) {
+    const pid = owned.child.pid
+    if (!pid) continue
+    const expected = await owned.identity
+    if (
+      expected
+        ? (await processIdentity(pid)) !== expected
+        : owned.child.exitCode !== null || owned.child.signalCode !== null
+    ) {
+      continue
+    }
+    try {
+      process.kill(-pid, 'SIGTERM')
+    } catch {
+      try {
+        owned.child.kill('SIGTERM')
+      } catch {}
+    }
+  }
+  await Promise.all(
+    ownedChildren.map((owned) =>
+      Promise.race([owned.closed, new Promise<void>((resolve) => setTimeout(resolve, 15_000))])
+    )
+  )
+  for (const owned of ownedChildren) {
+    const pid = owned.child.pid
+    if (!pid || owned.child.exitCode !== null || owned.child.signalCode !== null) continue
+    const expected = await owned.identity
+    if (expected && (await processIdentity(pid)) !== expected) continue
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      try {
+        owned.child.kill('SIGKILL')
+      } catch {}
+    }
+  }
+  await Promise.all(
+    [...activeFixtures].map((directory) => rm(directory, { recursive: true, force: true }))
+  )
+})
 
 /** The shim logs each step's arguments without the `pnpm` prefix, one step per line. */
 const laterSteps = /^(lint|typecheck) DB_CLIENT=/m
@@ -219,11 +211,7 @@ function launch(
       detached: true,
     }
   )
-  const identity = captureProcessIdentity(child)
-  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
-  const owned = { child, identity, closed }
-  activeChildren.add(owned)
-  void closed.then(() => activeChildren.delete(owned))
+  const identity = trackChild(child)
   cleanup(async () => {
     const expected = await identity
     if (!child.pid) return
@@ -237,6 +225,15 @@ function launch(
     } catch {}
   })
   return child
+}
+
+function trackChild(child: ChildProcess): Promise<string | undefined> {
+  const identity = captureProcessIdentity(child)
+  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
+  const owned = { child, identity, closed }
+  activeChildren.add(owned)
+  void closed.then(() => activeChildren.delete(owned))
+  return identity
 }
 
 function captureProcessIdentity(child: ChildProcess): Promise<string | undefined> {
@@ -253,17 +250,6 @@ function captureProcessIdentity(child: ChildProcess): Promise<string | undefined
     })
     child.once('error', () => settle(undefined))
   })
-}
-
-function processGroup(pid: number): number | undefined {
-  try {
-    const group = Number(
-      execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }).trim()
-    )
-    return Number.isSafeInteger(group) && group > 1 ? group : undefined
-  } catch {
-    return undefined
-  }
 }
 
 test('a changed PostgreSQL-only spec reports the manual requirement or runs with DB_CLIENT=pg', async ({
@@ -320,7 +306,11 @@ test('interrupting the full tooling suite releases its detached PostgreSQL fixtu
   cleanup,
 }) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'confirm-action-suite-cancel-'))
-  cleanup(() => rm(directory, { recursive: true, force: true }))
+  activeFixtures.add(directory)
+  cleanup(async () => {
+    activeFixtures.delete(directory)
+    await rm(directory, { recursive: true, force: true })
+  })
   const marker = path.join(directory, 'fixture.json')
   const suite = spawn(
     process.execPath,
@@ -337,7 +327,7 @@ test('interrupting the full tooling suite releases its detached PostgreSQL fixtu
       detached: true,
     }
   )
-  const identityPromise = captureProcessIdentity(suite)
+  const identityPromise = trackChild(suite)
   const output = await captureChildOutput(suite)
   const identity = await identityPromise
   cleanup(async () => {
@@ -364,7 +354,11 @@ test('interrupting the tooling suite releases detached check-changed children', 
   assert: japaAssert,
 }) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'confirm-action-check-suite-cancel-'))
-  cleanup(() => rm(directory, { recursive: true, force: true }))
+  activeFixtures.add(directory)
+  cleanup(async () => {
+    activeFixtures.delete(directory)
+    await rm(directory, { recursive: true, force: true })
+  })
   const marker = path.join(directory, 'worker.json')
   const suite = spawn(
     process.execPath,
@@ -382,7 +376,7 @@ test('interrupting the tooling suite releases detached check-changed children', 
       detached: true,
     }
   )
-  const identityPromise = captureProcessIdentity(suite)
+  const identityPromise = trackChild(suite)
   const output = await captureChildOutput(suite)
   const identity = await identityPromise
   cleanup(async () => {
