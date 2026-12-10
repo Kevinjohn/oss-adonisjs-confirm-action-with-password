@@ -20,13 +20,7 @@ esac
 [[ "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$ ]] || fail 'PG_CONTAINER_NAME must be a Docker container name'
 cd "$root"
 
-if [ "$command" = stop ]; then
-  ids="$(docker container ls -aq --no-trunc --filter "name=^/${name//./[.]}$" \
-    --filter "label=$owner_label=$root" --filter "label=$mode_label=start")"
-  if [ -n "$ids" ]; then docker container rm -fv "$ids"; fi
-  exit
-fi
-if ! [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
+if [ "$command" != stop ] && { ! [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); }; then
   fail 'DB_PORT must be an integer from 1 to 65535'
 fi
 
@@ -40,14 +34,18 @@ retiring_child=false
 # ShellCheck does not follow the EXIT trap into this function.
 # shellcheck disable=SC2329
 remove_invocation_container() {
-  local ids id
-  ids="$(docker container ls -aq --no-trunc --filter "label=$owner_label=$root" \
-    --filter "label=$invocation_label=$invocation_id")" || return 1
-  if [ -n "$ids" ]; then
-    while IFS= read -r id; do
-      [ -z "$id" ] || docker container rm -fv "$id" >/dev/null || return 1
-    done <<<"$ids"
-  fi
+  local ids id attempt
+  for ((attempt = 0; attempt < 5; attempt++)); do
+    ids="$(run_tracked_command 2 docker container ls -aq --no-trunc --filter "label=$owner_label=$root" \
+      --filter "label=$invocation_label=$invocation_id")" || return 1
+    if [ -n "$ids" ]; then
+      while IFS= read -r id; do
+        [ -z "$id" ] || run_tracked_command 5 docker container rm -fv "$id" >/dev/null || return 1
+      done <<<"$ids"
+      return 0
+    fi
+    sleep 0.2
+  done
 }
 
 signal_status() {
@@ -72,7 +70,11 @@ run_tracked_command() {
     started=$SECONDS
     while jobs -pr | grep -Fx "$child" >/dev/null; do
       if (( SECONDS - started >= timeout )); then
-        echo "Docker container create timed out after ${timeout}s" >&2
+        if [[ "${1:-}" == docker && "${2:-}" == container && "${3:-}" == create ]]; then
+          echo "Docker container create timed out after ${timeout}s" >&2
+        else
+          echo "Docker command timed out after ${timeout}s" >&2
+        fi
         result=124
         break
       fi
@@ -147,6 +149,9 @@ cleanup() {
   local result=$1
   trap - EXIT
   trap '' HUP INT TERM
+  # A signal received while assigning a newly launched child is deferred until the
+  # launch is complete. Keep its status, but do not let it abort owned cleanup commands.
+  pending_signal=''
   if [ -n "$child" ] && ! reap_child_group; then
     echo "Cleanup failed for PostgreSQL test process group $child" >&2
     if [ "$result" -eq 0 ]; then result=1; fi
@@ -154,14 +159,14 @@ cleanup() {
     child=''
   fi
   if [ -n "$container" ]; then
-    if ! docker container rm -fv "$container" >/dev/null; then
+    if ! run_tracked_command 5 docker container rm -fv "$container" >/dev/null; then
       echo "Cleanup failed for PostgreSQL container $container; retrying by invocation label" >&2
       if ! remove_invocation_container; then
         echo "Cleanup failed for PostgreSQL invocation $invocation_id" >&2
         if [ "$result" -eq 0 ]; then result=1; fi
       fi
     fi
-  elif ! remove_invocation_container; then
+  elif [ "$command" != stop ] && ! remove_invocation_container; then
     echo "Cleanup failed for PostgreSQL invocation $invocation_id" >&2
     if [ "$result" -eq 0 ]; then result=1; fi
   fi
@@ -175,9 +180,23 @@ trap 'cleanup "$?"' EXIT
 trap 'handle_signal HUP' HUP
 trap 'handle_signal INT' INT
 trap 'handle_signal TERM' TERM
-
 set -m
-if ! docker image inspect postgres:16 >/dev/null 2>&1; then
+
+if [ "$command" = stop ]; then
+  ids="$(run_tracked_command 10 docker container ls -aq --no-trunc --filter "name=^/${name//./[.]}$" \
+    --filter "label=$owner_label=$root" --filter "label=$mode_label=start")"
+  if [ -n "$ids" ]; then
+    while IFS= read -r id; do
+      [ -z "$id" ] || run_tracked_command 10 docker container rm -fv "$id"
+    done <<<"$ids"
+  fi
+  exit 0
+fi
+
+inspect_status=0
+run_tracked_command 15 docker image inspect postgres:16 >/dev/null 2>&1 || inspect_status=$?
+if [ "$inspect_status" -eq 124 ]; then exit 124; fi
+if [ "$inspect_status" -ne 0 ]; then
   pull_status=0
   run_tracked_command docker image pull postgres:16 || pull_status=$?
   if [ "$pull_status" -ne 0 ]; then exit "$pull_status"; fi
@@ -196,21 +215,24 @@ container="$(cat "$create_output")"
 if ! rm -f "$create_output"; then fail "Could not remove temporary Docker create output $create_output"; fi
 create_output=''
 if [ -z "$container" ]; then fail 'Docker container create returned no container id'; fi
-docker container start "$container" >/dev/null
+run_tracked_command 15 docker container start "$container" >/dev/null
 
 ready=false
 for ((attempt = 0; attempt < 30; attempt++)); do
-  if docker exec "$container" pg_isready -q -h 127.0.0.1 -t 1 -U package_test -d package_test; then
+  ready_status=0
+  run_tracked_command 5 docker exec "$container" pg_isready -q -h 127.0.0.1 -t 1 -U package_test -d package_test >/dev/null 2>&1 || ready_status=$?
+  if [ "$ready_status" -eq 124 ]; then exit 124; fi
+  if [ "$ready_status" -eq 0 ]; then
     ready=true
     break
   fi
   sleep 1
 done
 if [ "$ready" != true ]; then
-  docker container logs "$container" >&2
+  run_tracked_command 10 docker container logs "$container" >&2 || true
   fail "PostgreSQL 16 failed to become ready in $name"
 fi
-docker exec "$container" postgres --version
+run_tracked_command 15 docker exec "$container" postgres --version
 echo "PostgreSQL listening on 127.0.0.1:$port ($name)"
 
 if [ "$command" = start ]; then

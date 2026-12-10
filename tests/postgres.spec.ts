@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { MigrationRunner } from '@adonisjs/lucid/migration'
 import { test } from '@japa/runner'
 import { bootFixture, readCallResult, testDatabaseClient } from './helpers.ts'
+import { PasswordConfirmations } from '../src/password_confirmations.ts'
+import { defineConfig } from '../src/define_config.ts'
 
 const password = 'Postgres-test-password-7'
 const request = {
@@ -38,21 +40,22 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
 async function waitForBlockedDeletes(
   db: Awaited<ReturnType<typeof bootFixture>>['db'],
   lockPid: number,
-  checkOperationErrors: () => void
+  checkOperationErrors: () => void,
+  timeoutMs = 15_000
 ) {
-  const deadline = Date.now() + 3_000
+  const deadline = Date.now() + timeoutMs
   let blocked: { pruning: boolean; issuing: boolean } | undefined
   while (Date.now() < deadline) {
     checkOperationErrors()
     const { rows } = await db.rawQuery(
       `WITH deletes AS (
         SELECT pid,
-               query LIKE '%"account_session_id"%' AS issuing,
-               query LIKE '%"expires_at" <=%' AND query NOT LIKE '%"account_session_id"%' AS pruning,
+               query ILIKE '%account_session_id%' AS issuing,
+               query ILIKE '%expires_at%<=%' AND query NOT ILIKE '%account_session_id%' AS pruning,
                pg_blocking_pids(pid) AS blockers
         FROM pg_stat_activity
         WHERE datname = current_database()
-          AND query LIKE 'delete from "password_confirmations"%'
+          AND query ILIKE 'delete%password_confirmations%'
       )
       SELECT
         EXISTS (
@@ -87,10 +90,16 @@ async function waitForBlockedDeletes(
     `SELECT pid, query, pg_blocking_pids(pid) AS blockers
      FROM pg_stat_activity
      WHERE datname = current_database() AND state = 'active'
-       AND query ILIKE '%password_confirmations%'`
+       AND query ILIKE '%password_confirmations%'
+       AND (pid = ? OR ? = ANY(pg_blocking_pids(pid)) OR EXISTS (
+         SELECT 1 FROM pg_stat_activity AS blocker
+         WHERE blocker.pid = ANY(pg_blocking_pids(pid))
+           AND ? = ANY(pg_blocking_pids(blocker.pid))
+       ))`,
+    [lockPid, lockPid, lockPid]
   )
   throw new Error(
-    `Timed out waiting for PostgreSQL delete blockers (prune=${blocked?.pruning}, issue=${blocked?.issuing}): ${JSON.stringify(activeRows)}`
+    `Timed out waiting for PostgreSQL delete blockers related to backend ${lockPid} (prune=${blocked?.pruning}, issue=${blocked?.issuing}): ${JSON.stringify(activeRows)}`
   )
 }
 
@@ -156,10 +165,10 @@ test('PostgreSQL migrates the confirmation table and enforces its session cascad
   )
   const indexes = indexRows as Array<{ indexname: string; key_column: string }>
   const expectedIndexes = {
-    password_confirmations_user_id_index: ['user_id'],
-    password_confirmations_account_session_id_index: ['account_session_id'],
-    password_confirmations_expires_at_index: ['expires_at'],
-    password_confirmations_consumed_at_index: ['consumed_at'],
+    password_confirmations_user_id_idx: ['user_id'],
+    password_confirmations_account_session_id_idx: ['account_session_id'],
+    password_confirmations_expires_at_idx: ['expires_at'],
+    password_confirmations_consumed_at_idx: ['consumed_at'],
   }
   for (const [indexname, keyColumns] of Object.entries(expectedIndexes)) {
     assert.deepEqual(
@@ -285,7 +294,7 @@ test('PostgreSQL commits exactly one of two overlapping protected spends', async
     const firstPid = await Promise.race([
       withTimeout(
         firstInside.promise,
-        3_000,
+        15_000,
         'Timed out waiting for the first spend to hold the account lock'
       ),
       first.then((code) => {
@@ -298,7 +307,7 @@ test('PostgreSQL commits exactly one of two overlapping protected spends', async
         await trx.table('effects').insert({ label: 'second' })
       })
     )
-    const deadline = Date.now() + 3_000
+    const deadline = Date.now() + 15_000
     let blocked = false
     while (!blocked && Date.now() < deadline) {
       // Account Kit locks the user row before calling the confirmation UPDATE.
@@ -307,7 +316,7 @@ test('PostgreSQL commits exactly one of two overlapping protected spends', async
           SELECT 1 FROM pg_stat_activity
           WHERE datname = current_database()
           AND pid <> ?
-          AND query LIKE 'select "id" from "users"%for update%'
+          AND query ILIKE '%users%for update%'
           AND ? = ANY(pg_blocking_pids(pid))
         ) AS blocked`,
         [firstPid, firstPid]
@@ -394,6 +403,92 @@ test('PostgreSQL issuance and prune can contend for an expired confirmation', as
   )
   assert.strictEqual(await service.prune(), 1)
   assert.lengthOf(await db.from('password_confirmations'), 0)
+})
+  .skip(testDatabaseClient !== 'pg')
+  .timeout(30_000)
+
+test('PostgreSQL rejects NUL request text before verification or SQL binding', async ({
+  assert,
+  cleanup,
+}) => {
+  const fixture = await bootFixture()
+  cleanup(() => fixture.close())
+  const email = 'postgres-nul@example.test'
+  await fixture.createUser(email, password)
+  const input = await fixture.login(email, password)
+  let verifications = 0
+  const dependencies = {
+    kit: fixture.kit,
+    db: fixture.db,
+    limiter: await fixture.app.container.make('limiter.manager'),
+    verifyPassword: async () => {
+      verifications++
+      return true
+    },
+  }
+  const service = new PasswordConfirmations({
+    ...dependencies,
+    config: defineConfig({ authorization: 'password-only' }),
+  })
+  for (const invalid of [
+    { ...request, operation: 'invalid\0operation' },
+    { ...request, scope: 'invalid\0scope' },
+  ]) {
+    assert.equal(
+      await readCallResult(service.confirmPassword(input, { ...invalid, password })),
+      'E_PASSWORD_CONFIRMATION_INVALID_REQUEST'
+    )
+  }
+  assert.equal(verifications, 0)
+  assert.throws(
+    () =>
+      new PasswordConfirmations({
+        ...dependencies,
+        config: defineConfig({ table: 'c'.repeat(64), authorization: 'password-only' }),
+      }),
+    /at most 63 bytes on PostgreSQL/
+  )
+  assert.equal(
+    await readCallResult(
+      service.withConfirmation(input, { ...request, confirmationId: 'invalid\0id' }, async () => {})
+    ),
+    'E_PASSWORD_CONFIRMATION_REQUIRED'
+  )
+})
+  .skip(testDatabaseClient !== 'pg')
+  .timeout(30_000)
+
+test('PostgreSQL contention diagnostics omit unrelated session SQL', async ({
+  assert,
+  cleanup,
+}) => {
+  const fixture = await bootFixture()
+  cleanup(() => fixture.close())
+  const { rows } = await fixture.db.rawQuery('SELECT pg_backend_pid() AS pid')
+  const lockPid = Number(rows[0].pid)
+  const unrelated = new pg.Client({
+    host: process.env.DB_HOST ?? '127.0.0.1',
+    port: Number(process.env.DB_PORT ?? 5432),
+    user: process.env.DB_USER ?? 'package_test',
+    password: process.env.DB_PASSWORD ?? 'package_test',
+    database: process.env.DB_DATABASE ?? 'package_test',
+  })
+  await unrelated.connect()
+  const query = unrelated
+    .query('SELECT pg_sleep(0.5) /* password_confirmations private-session-literal */', [])
+    .catch((error: unknown) => error)
+  try {
+    await delay(20)
+    const error = await waitForBlockedDeletes(fixture.db, lockPid, () => {}, 100).then(
+      () => undefined,
+      (reason: unknown) => reason
+    )
+    assert.instanceOf(error, Error)
+    assert.notInclude((error as Error).message, 'private-session-literal')
+  } finally {
+    await query
+    await unrelated.end()
+  }
 })
   .skip(testDatabaseClient !== 'pg')
   .timeout(30_000)

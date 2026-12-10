@@ -35,6 +35,34 @@ test('a changed spec runs on its own and requires executed tests', ({ assert }) 
   })
 })
 
+test('an opted-in PostgreSQL run repeats changed shared specs on both dialects', ({ assert }) => {
+  const plan = planChangedChecks(makeChangedPaths('tests/password_confirmations.spec.ts'), {
+    postgres: true,
+  })
+  assert.deepInclude(
+    plan.find((step) => step.label === 'PostgreSQL tests'),
+    {
+      command: ['pnpm', 'quick:test', '--files=tests/password_confirmations.spec.ts'],
+      env: { DB_CLIENT: 'pg' },
+      countsTests: true,
+      requiresTests: true,
+    }
+  )
+})
+
+test('an opted-in PostgreSQL run repeats the full suite for source-only changes', ({ assert }) => {
+  assert.deepInclude(
+    planChangedChecks(makeChangedPaths('src/password_confirmations.ts'), { postgres: true }),
+    {
+      label: 'PostgreSQL tests',
+      command: ['pnpm', 'quick:test'],
+      env: { DB_CLIENT: 'pg' },
+      countsTests: true,
+      requiresTests: true,
+    }
+  )
+})
+
 test('a PostgreSQL-only spec requires a configured database and reports its own executed tests', ({
   assert,
 }) => {
@@ -74,7 +102,12 @@ test('mixed database specs run the SQLite and PostgreSQL cases separately', ({ a
   })
   assert.deepInclude(plan, {
     label: 'PostgreSQL tests',
-    command: ['pnpm', 'quick:test', '--files=tests/postgres.spec.ts'],
+    command: [
+      'pnpm',
+      'quick:test',
+      '--files=tests/password_confirmations.spec.ts',
+      '--files=tests/postgres.spec.ts',
+    ],
     env: { DB_CLIENT: 'pg' },
     countsTests: true,
     requiresTests: true,
@@ -96,7 +129,7 @@ test('PostgreSQL specs remain separately selected when other changes require the
   })
   assert.deepInclude(plan, {
     label: 'PostgreSQL tests',
-    command: ['pnpm', 'quick:test', '--files=tests/postgres.spec.ts'],
+    command: ['pnpm', 'quick:test'],
     env: { DB_CLIENT: 'pg' },
     countsTests: true,
     requiresTests: true,

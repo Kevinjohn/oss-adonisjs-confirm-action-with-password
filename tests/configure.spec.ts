@@ -15,7 +15,7 @@ import { test } from '@japa/runner'
 import type Configure from '@adonisjs/core/commands/configure'
 import { configure } from '../configure.ts'
 import { MigrationRunner } from '@adonisjs/lucid/migration'
-import { bootFixture, prepareConfiguredAppRoot } from './helpers.ts'
+import { bootFixture, prepareConfiguredAppRoot, testDatabaseClient } from './helpers.ts'
 
 /** Lightweight command for inspection-only failures: no host packages or codemods are needed. */
 function inspectionCommand(root: string, database?: unknown) {
@@ -69,18 +69,21 @@ test.group('configure', () => {
     assert.lengthOf(migrations, 1)
     const [migrationFile] = migrations
     const migration = await fs.contents(join('database/migrations', migrationFile.path))
+    assert.include(migration, `table.integer('user_id').unsigned().notNullable()`)
     assert.include(
       migration,
-      `table.integer('user_id').unsigned().notNullable().references('id').inTable('users')`
-    )
-    assert.include(
-      migration,
-      `table.integer('account_session_id').unsigned().notNullable().references('id').inTable('account_sessions').onDelete('CASCADE')`
+      `table.foreign('account_session_id', 'pc_account_session_id_fk').references('id').inTable('account_sessions').onDelete('CASCADE')`
     )
     assert.include(migration, `protected tableName = 'password_confirmations'`)
-    assert.include(migration, `table.index(['user_id'])`)
-    assert.include(migration, `table.index(['account_session_id'])`)
-    assert.include(migration, `table.index(['consumed_at'])`)
+    assert.include(migration, `table.index(['user_id'], 'password_confirmations_user_id_idx')`)
+    assert.include(
+      migration,
+      `table.index(['account_session_id'], 'password_confirmations_account_session_id_idx')`
+    )
+    assert.include(
+      migration,
+      `table.index(['consumed_at'], 'password_confirmations_consumed_at_idx')`
+    )
     const generatedConfig = await fs.contents('config/password_confirmations.ts')
     assert.include(generatedConfig, `window: '5m'`)
     assert.include(generatedConfig, `authorization: 'required'`)
@@ -122,6 +125,111 @@ test.group('configure', () => {
       await rm(root, { recursive: true, force: true })
     }
   }).timeout(30_000)
+
+  test('migrates and rolls back a table at PostgreSQL identifier length on either driver', async ({
+    assert,
+  }) => {
+    const table = 'c'.repeat(62)
+    const secondTable = 'd'.repeat(testDatabaseClient === 'pg' ? 62 : 70)
+    let secondSource = ''
+    const { root, ignitor } = await prepareConfiguredAppRoot()
+    try {
+      for (const file of await readdir(join(root, 'database/migrations'))) {
+        if (file.endsWith('_create_password_confirmations_table.ts')) {
+          await rm(join(root, 'database/migrations', file))
+        }
+      }
+      await rm(join(root, 'config/password_confirmations.ts'))
+      await ignitor
+        .ace()
+        .handle([
+          'configure',
+          '@kevinjohn/adonisjs-confirm-action-with-password',
+          `--table=${table}`,
+        ])
+      const { root: secondRoot, ignitor: secondIgnitor } = await prepareConfiguredAppRoot()
+      try {
+        for (const file of await readdir(join(secondRoot, 'database/migrations'))) {
+          if (file.endsWith('_create_password_confirmations_table.ts')) {
+            await rm(join(secondRoot, 'database/migrations', file))
+          }
+        }
+        await rm(join(secondRoot, 'config/password_confirmations.ts'))
+        await secondIgnitor
+          .ace()
+          .handle([
+            'configure',
+            '@kevinjohn/adonisjs-confirm-action-with-password',
+            `--table=${secondTable}`,
+          ])
+        const secondFiles = await readdir(join(secondRoot, 'database/migrations'))
+        const [secondMigration] = secondFiles.filter((file) =>
+          file.endsWith('_create_password_confirmations_table.ts')
+        )
+        if (!secondMigration) throw new Error('Second confirmation migration was not generated')
+        secondSource = await readFile(
+          join(secondRoot, 'database/migrations', secondMigration),
+          'utf8'
+        )
+      } finally {
+        await rm(secondRoot, { recursive: true, force: true })
+      }
+      const fixture = await bootFixture({ sharedRoot: root })
+      try {
+        await writeFile(
+          join(root, 'database/migrations/2100000000000_create_second_password_confirmations.ts'),
+          secondSource
+        )
+        const upSecond = new MigrationRunner(fixture.db, fixture.app, {
+          direction: 'up',
+          dryRun: false,
+        })
+        await upSecond.run()
+        if (upSecond.error) throw upSecond.error
+        await fixture.createUser('long-table@example.test', 'Password-Long-Table-7')
+        const input = await fixture.login('long-table@example.test', 'Password-Long-Table-7')
+        const service = fixture.makePasswordConfirmations({ table, throttle: false })
+        const issued = await service.confirmPassword(input, {
+          operation: 'long-table',
+          scope: 'migration-boundary',
+          intent: {},
+          password: 'Password-Long-Table-7',
+        })
+        await service.withConfirmation(
+          input,
+          {
+            confirmationId: issued.confirmationId,
+            operation: 'long-table',
+            scope: 'migration-boundary',
+            intent: {},
+          },
+          async () => {}
+        )
+        assert.isTrue(await fixture.db.connection().schema.hasTable(table))
+        assert.isTrue(await fixture.db.connection().schema.hasTable(secondTable))
+        const down = new MigrationRunner(fixture.db, fixture.app, {
+          direction: 'down',
+          dryRun: false,
+        })
+        await down.run()
+        if (down.error) throw down.error
+        assert.isFalse(await fixture.db.connection().schema.hasTable(secondTable))
+        assert.isTrue(await fixture.db.connection().schema.hasTable(table))
+        const upAgain = new MigrationRunner(fixture.db, fixture.app, {
+          direction: 'up',
+          dryRun: false,
+        })
+        await upAgain.run()
+        if (upAgain.error) throw upAgain.error
+        assert.isTrue(await fixture.db.connection().schema.hasTable(table))
+        assert.isTrue(await fixture.db.connection().schema.hasTable(secondTable))
+      } finally {
+        await fixture.close()
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }).timeout(60_000)
 
   test('warns when the Account Kit sessions migration is not there to sort after', async ({
     assert,
@@ -352,7 +460,7 @@ test.group('configure', () => {
           const constraints = await fixture.db
             .from('information_schema.referential_constraints')
             .whereRaw('constraint_schema = current_schema()')
-            .where('constraint_name', 'password_confirmations_account_session_id_foreign')
+            .where('constraint_name', 'pc_account_session_id_fk')
             .firstOrFail()
           assert.equal(constraints.delete_rule, 'CASCADE')
         }

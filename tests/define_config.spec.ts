@@ -51,6 +51,8 @@ test.group('defineConfig', () => {
     assert.throws(() => defineConfig({ window: 'soon' }), /window must be a positive duration/)
     assert.throws(() => defineConfig({ table: 'confirmations; drop' }), /table must be/)
     assert.throws(() => defineConfig({ usersTable: '1users' }), /usersTable must be/)
+    assert.equal(defineConfig({ table: 'c'.repeat(64) }).table, 'c'.repeat(64))
+    assert.equal(defineConfig({ table: 'c'.repeat(62) }).table, 'c'.repeat(62))
     assert.throws(() => defineConfig({ throttle: { requests: 0 } }), /throttle.requests/)
   })
 

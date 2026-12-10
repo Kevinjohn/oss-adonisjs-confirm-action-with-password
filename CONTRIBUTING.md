@@ -63,8 +63,9 @@ or other documentation inputs change. With `--static`, it still checks Markdown 
 
 Run `pnpm test:pg` with Docker to start a loopback-only PostgreSQL 16 container, run the
 coverage suite, and remove the container and its volume on exit. Arguments are forwarded to
-the test runner and coverage thresholds still apply. Set `DB_PORT` (default `55434`) or
-`PG_CONTAINER_NAME` (default `confirm-action-password-pg16`) to avoid collisions.
+the test runner and coverage thresholds still apply. For concurrent runs, set both `DB_PORT`
+and `PG_CONTAINER_NAME` to distinct values, for example
+`DB_PORT=55435 PG_CONTAINER_NAME=confirm-action-password-pg16-2 pnpm test:pg`.
 
 For repeated runs, use `pnpm pg:start`, then `DB_CLIENT=pg DB_PORT=55434 pnpm quick:test`,
 and finish with `pnpm pg:stop`. When connecting to an existing PostgreSQL test

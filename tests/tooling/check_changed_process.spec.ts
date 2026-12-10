@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawn, type ChildProcess } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,9 +11,9 @@ import {
   captureChildOutput,
   waitForFile,
   waitForPid,
+  processIdentity,
 } from '../helpers/child_process.ts'
 import { fileURLToPath } from 'node:url'
-import './pg_script.ts'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const runnerPath = path.join(repoRoot, 'bin/check_changed.ts')
@@ -87,7 +87,7 @@ async function makeCheckProcessFixture(options: FixtureOptions = {}): Promise<Fi
   if (!options.postgresOnly && !options.mixedDatabaseSpecs) {
     await writeFile(
       path.join(root, 'worker.js'),
-      `import { rename, writeFile } from 'node:fs/promises'\nprocess.on('SIGTERM', () => {})\nawait writeFile(${JSON.stringify(ready + '.tmp')}, String(process.pid))\nawait rename(${JSON.stringify(ready + '.tmp')}, ${JSON.stringify(ready)})\nsetInterval(() => {}, 1000)\n`
+      `import { rename, writeFile } from 'node:fs/promises'\nimport { readFile } from 'node:fs/promises'\nprocess.on('SIGTERM', () => {})\nconst stat = await readFile('/proc/' + process.pid + '/stat', 'utf8')\nconst identity = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\\s+/)[19]\nawait writeFile(${JSON.stringify(ready + '.tmp')}, process.pid + ' ' + identity)\nawait rename(${JSON.stringify(ready + '.tmp')}, ${JSON.stringify(ready)})\nsetInterval(() => {}, 1000)\n`
     )
   }
   if (options.command !== 'missing') {
@@ -146,9 +146,16 @@ function launch(
       detached: true,
     }
   )
-  cleanup(() => {
+  const identity = new Promise<string | undefined>((resolve) => {
+    child.once('spawn', () => {
+      void processIdentity(child.pid!).then(resolve)
+    })
+  })
+  cleanup(async () => {
+    const expected = await identity
+    if (!child.pid || !expected || (await processIdentity(child.pid)) !== expected) return
     try {
-      process.kill(-child.pid!, 'SIGKILL')
+      process.kill(-child.pid, 'SIGKILL')
     } catch {}
   })
   return child
@@ -198,8 +205,55 @@ test('mixed database specs receive explicit SQLite and PostgreSQL clients', asyn
     log,
     /quick:test --files=tests\/password_confirmations\.spec\.ts DB_CLIENT=better-sqlite3/
   )
-  japaAssert.match(log, /quick:test --files=tests\/postgres\.spec\.ts DB_CLIENT=pg/)
+  japaAssert.match(
+    log,
+    /quick:test --files=tests\/password_confirmations\.spec\.ts --files=tests\/postgres\.spec\.ts DB_CLIENT=pg/
+  )
 }).timeout(30_000)
+
+test('interrupting the full tooling suite releases its detached PostgreSQL fixtures', async ({
+  cleanup,
+}) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'confirm-action-suite-cancel-'))
+  cleanup(() => rm(directory, { recursive: true, force: true }))
+  const marker = path.join(directory, 'fixture.json')
+  const suite = spawn(
+    process.execPath,
+    [
+      '--import=@poppinss/ts-exec',
+      '--enable-source-maps',
+      path.join(repoRoot, 'bin/test.ts'),
+      '--files=tests/tooling/pg_script.spec.ts',
+    ],
+    {
+      cwd: repoRoot,
+      env: { ...process.env, MOCK_CANCEL_SUITE_MARKER: marker },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    }
+  )
+  const identity = await new Promise<string | undefined>((resolve) => {
+    suite.once('spawn', () => void processIdentity(suite.pid!).then(resolve))
+  })
+  const output = await captureChildOutput(suite)
+  cleanup(async () => {
+    if (identity && suite.pid && (await processIdentity(suite.pid)) === identity) {
+      try {
+        process.kill(-suite.pid, 'SIGKILL')
+      } catch {}
+    }
+  })
+  await waitForFile(marker, 30_000)
+  const fixture = JSON.parse(await readFile(marker, 'utf8')) as {
+    directory: string
+    dockerPid: number
+  }
+  process.kill(-suite.pid!, 'SIGTERM')
+  const result = await collectExit(suite, output)
+  assert.equal(result.code, 143, result.text)
+  assert.equal(await isAlive(fixture.dockerPid), false)
+  await assert.rejects(() => access(fixture.directory), /ENOENT/)
+}).timeout(45_000)
 
 /**
  * Wait for the hanging step's worker and own it. The runner starts each step in a process group
@@ -208,20 +262,33 @@ test('mixed database specs receive explicit SQLite and PostgreSQL clients', asyn
 async function ownDescendant(
   fixture: Fixture,
   cleanup: (callback: () => void | Promise<void>) => void
-): Promise<number> {
+): Promise<{ pid: number; identity: string; group: number }> {
   const pid = await waitForPid(fixture.ready)
+  const readyContents = await readFile(fixture.ready, 'utf8')
+  const [recordedPid, identity] = readyContents.trim().split(/\s+/)
+  assert.equal(Number(recordedPid), pid)
+  if (!identity) throw new Error(`worker ${pid} has no recorded process identity`)
   const group = Number(
     execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }).trim()
   )
   assert.ok(Number.isSafeInteger(group) && group > 1, `worker ${pid} has no process group`)
-  cleanup(() => {
-    for (const target of [-group, pid]) {
+  cleanup(async () => {
+    if ((await processIdentity(pid)) !== identity) return
+    const currentGroup = Number(
+      execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }).trim()
+    )
+    if (currentGroup === group) {
       try {
-        process.kill(target, 'SIGKILL')
+        process.kill(-group, 'SIGKILL')
+      } catch {}
+    }
+    if ((await processIdentity(pid)) === identity) {
+      try {
+        process.kill(pid, 'SIGKILL')
       } catch {}
     }
   })
-  return pid
+  return { pid, identity, group }
 }
 
 test('runs selected static checks normally and observes a missing command spawn error', async ({
@@ -256,13 +323,13 @@ test('TERM-resistant descendants receive KILL, are reaped, and block later selec
   cleanup(() => rm(fixture.directory, { recursive: true, force: true }))
   const child = launch(fixture, cleanup)
   const output = await captureChildOutput(child)
-  const descendantPid = await ownDescendant(fixture, cleanup)
+  const descendant = await ownDescendant(fixture, cleanup)
   child.kill('SIGTERM')
   const result = await collectExit(child, output)
   assert.equal(result.code, 143, result.text)
   assert.match(result.text, /fail format \(exit killed\)/)
   assert.doesNotMatch(await readFile(fixture.log, 'utf8'), laterSteps)
-  assert.equal(await isAlive(descendantPid), false)
+  assert.equal(await isAlive(descendant.pid), false)
   assert.doesNotMatch(result.text, /UnhandledPromiseRejection|unhandledRejection/)
 }).timeout(20_000)
 
@@ -273,13 +340,13 @@ test('a second signal escalates immediately while the first signal determines th
   cleanup(() => rm(fixture.directory, { recursive: true, force: true }))
   const child = launch(fixture, cleanup)
   const output = await captureChildOutput(child)
-  const descendantPid = await ownDescendant(fixture, cleanup)
+  const descendant = await ownDescendant(fixture, cleanup)
   child.kill('SIGTERM')
   await waitForFile(fixture.termSent)
   child.kill('SIGINT')
   const result = await collectExit(child, output)
   assert.equal(result.code, 143, result.text)
-  assert.equal(await isAlive(descendantPid), false)
+  assert.equal(await isAlive(descendant.pid), false)
   assert.doesNotMatch(await readFile(fixture.log, 'utf8'), laterSteps)
 }).timeout(15_000)
 
