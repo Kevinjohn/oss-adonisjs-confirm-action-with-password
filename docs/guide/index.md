@@ -11,7 +11,7 @@ This package asks an authenticated user to enter their password again before a s
 
 ## Host responsibilities
 
-- Use Account Kit `0.17.3` with `authentication.strategy: 'session'` and `sessionManagement` enabled. Access-token authentication has no sign-in registry row and cannot issue or spend confirmations.
+- Use Account Kit `0.17.4` with `authentication.strategy: 'session'` and `sessionManagement` enabled. Access-token authentication has no sign-in registry row and cannot issue or spend confirmations.
 - Use a server-side session store. A copied cookie in a cookie-only session store may remain valid after sign-out.
 - Protect the password-confirmation route against cross-site POSTs with the host's CSRF controls or an Origin policy.
 - Check authorisation separately. Password confirmation proves recent password entry; it does not grant resource access.

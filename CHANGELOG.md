@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- Publish the documentation on GitHub Pages and document recovery after a confirmed write.
+## 0.13.1 - 2026-12-11
+
+- Require Account Kit `0.17.4` exactly. Upgrade the packages together.
+- Publish the documentation site on GitHub Pages and document recovery after Account Kit commits
+  a confirmed write but a post-commit callback fails.
 
 ## 0.13.0 - 2026-12-10
 
