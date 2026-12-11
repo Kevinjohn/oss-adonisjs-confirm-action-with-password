@@ -148,7 +148,9 @@ interface PasswordConfirmationsSettings {
   windowMs: number
   table: string
   usersTable: string
+  /** Custom password hash reader carried through configuration validation. */
   readPasswordHash?: PasswordConfirmationsConfig['readPasswordHash']
+  /** Custom password verifier carried through configuration validation. */
   verifyPassword?: PasswordConfirmationsConfig['verifyPassword']
   throttle: false | ConfirmationThrottle
 }

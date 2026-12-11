@@ -7,6 +7,8 @@
  * file that was distributed with this source code.
  */
 
+/** @module Confirmation test utilities */
+
 import { RuntimeException } from '@adonisjs/core/exceptions'
 import type { ApplicationService } from '@adonisjs/core/types'
 import { PasswordConfirmationsFakes } from '../password_confirmations_fakes.ts'

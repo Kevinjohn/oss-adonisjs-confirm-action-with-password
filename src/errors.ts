@@ -51,6 +51,7 @@ export class PasswordConfirmationThrottledException extends Exception {
     super()
   }
 
+  /** Sends the retry delay in `Retry-After` and renders the standard 429 response. */
   handle(error: PasswordConfirmationThrottledException, ctx: HttpContext) {
     ctx.response.header('Retry-After', String(error.retryAfterSeconds))
     return throttledExceptionRenderer.render(error, ctx)
@@ -103,10 +104,17 @@ export class SessionRegistryRequiredException extends Exception {
   }
 }
 
+/** Error constructor for a missing, spent, expired or request-mismatched confirmation. */
 export const E_PASSWORD_CONFIRMATION_REQUIRED = PasswordConfirmationRequiredException
+/** Error constructor for a rejected password; the attempt counts against the throttle. */
 export const E_PASSWORD_CONFIRMATION_DENIED = PasswordConfirmationDeniedException
+/** Error constructor for an account whose password attempts are currently blocked. */
 export const E_PASSWORD_CONFIRMATION_THROTTLED = PasswordConfirmationThrottledException
+/** Error constructor when the confirmation window elapses during issuance. */
 export const E_PASSWORD_CONFIRMATION_STALE = PasswordConfirmationStaleException
+/** Error constructor when the host authorisation callback refuses the operation. */
 export const E_PASSWORD_CONFIRMATION_FORBIDDEN = PasswordConfirmationForbiddenException
+/** Error constructor for malformed operation, scope or intent input. */
 export const E_PASSWORD_CONFIRMATION_INVALID_REQUEST = InvalidPasswordConfirmationRequestException
+/** Error constructor when Account Kit has no required session registry row. */
 export const E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED = SessionRegistryRequiredException
