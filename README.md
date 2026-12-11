@@ -299,7 +299,8 @@ ahead removes rows up to the skew early.
 ## Where to go next
 
 - [Documentation site](https://kevinjohn.github.io/oss-adonisjs-confirm-action-with-password/) and
-  [documentation on GitHub](docs/README.md) cover setup, operations and the generated API.
+  [Documentation for main](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/docs/README.md)
+  cover setup, operations and the generated API.
 - **User stories**: [user-stories/README.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.0/user-stories/README.md) — source-reviewed confirmation
   flows, invalidation rules and Mermaid diagrams.
 - **Host integration**: [configuration and host contracts](#configuration-and-host-contracts).
