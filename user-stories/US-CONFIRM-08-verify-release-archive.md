@@ -4,7 +4,7 @@ As a package maintainer, I want to exercise the exact release archive in install
 
 **Status:** Operator.
 **Access:** The GitHub workflow requires dispatch on main and release permission. The local gate requires the candidate checkout and its installed dependencies.
-**Entry:** Dispatch the release workflow, or exercise its package gate locally with bash bin/release_check.sh.
+**Entry:** Dispatch the release workflow or run `pnpm release` to exercise its package gate locally.
 **Documentation:** [Package guide](../README.md)
 **Source:** [Implementation](../bin/release_check.sh)
 **Coverage:** [Regression evidence](../tests/tooling/release_check.spec.ts)
@@ -13,7 +13,8 @@ As a package maintainer, I want to exercise the exact release archive in install
 
 - Before packaging, the release workflow requires the SQLite and PostgreSQL 16 jobs in the `checks.yml` push or manual run for the exact commit on `main` to succeed.
 - An existing version tag, missing date-stamped version heading or populated Unreleased section stops the gate. After building and packing, record the archive SHA-256. A failed host run or changed digest prevents release.
-- The [pin consistency test](../tests/tooling/packed_consumer_pins.spec.ts) in the workflow checks compares consumer pins with the repository lockfile. The package gate uses independent hosts to install the candidate under TypeScript 5.9.3 and 6.0.3 with strict peer installation. They verify packed exports and stubs, run configure and migrations, resolve the provider and public singleton, issue a confirmation, spend it once, reject reuse and type-check the host. [Consumer runner](../bin/test_packed_consumer.mjs) · [Host assertions](../tests/fixtures/packed_consumer/host.ts)
+- The [pin consistency test](../tests/tooling/packed_consumer_pins.spec.ts) in the workflow checks compares consumer pins with the repository lockfile. The package gate uses independent hosts to install the candidate on SQLite under TypeScript 5.9.3 and 6.0.3 with strict peer installation. They verify packed exports and stubs, run configure and migrations, resolve the provider and public singleton, issue a confirmation, spend it once, reject reuse and type-check the host. [Consumer runner](../bin/test_packed_consumer.mjs) · [Host assertions](../tests/fixtures/packed_consumer/host.ts)
+- The SQLite checks job also runs the isolated SQLite consumer gate against a separately packed candidate. The separate [installed-consumer compatibility journey](US-CONFIRM-12-check-consumer-compatibility.md) exercises the broader matrix.
 - The workflow transfers the checked archive and generated notes to the release job. It creates a GitHub prerelease at the workflow commit with the install URL and checksum. Running the package gate locally only prepares the files. [Release workflow](../.github/workflows/release.yml)
 
 ## User flow
@@ -37,11 +38,11 @@ flowchart TD
     A["Workflow dispatch"] --> B{"Exact main commit has an eligible checks.yml run with successful SQLite and PostgreSQL 16 jobs?"}
     B -->|No| X["Stop; no publication"]
     B -->|Yes| C{"release_check.sh: tag and changelog valid?"}
-    L["Local bash bin/release_check.sh"] --> C
+    L["Local pnpm release"] --> C
     C -->|No| X
     C -->|Yes| P{"Build, pack candidate and calculate valid SHA-256 succeed?"}
     P -->|No| X
-    P -->|Yes| M["test_packed_consumer.mjs installs the archive and runs the host fixture and type checker under both compilers"]
+    P -->|Yes| M["test_packed_consumer.mjs installs this archive and runs the SQLite host fixture and type checker under both compilers"]
     M --> G{"Both installed consumer runs succeed?"}
     G -->|No| X
     G -->|Yes| H{"Archive digest unchanged?"}

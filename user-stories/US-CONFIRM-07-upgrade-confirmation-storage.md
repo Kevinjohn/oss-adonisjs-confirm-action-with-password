@@ -51,9 +51,11 @@ flowchart TD
     B -->|Operation down| F["Rename operation to action"]
     B -->|Account session up| S["Rename sign_in_id to account_session_id"]
     B -->|Account session down| T["Rename account_session_id to sign_in_id"]
-    C --> G["After all applicable upgrades, confirmPassword and consume use operation, expires_at and account_session_id"]
-    E --> G
-    S --> G
+    C --> V{"All applicable upgrades succeed?"}
+    E --> V
+    S --> V
+    V -->|Yes| G["confirmPassword and consume use operation, expires_at and account_session_id"]
+    V -->|No| X["Resolve migration failure before deploying service"]
 ```
 
 **Code references:** [Deadline upgrade](../CHANGELOG.md#upgrade-the-confirmations-table-from-011), [operation column upgrade](../CHANGELOG.md#upgrade-the-confirmations-table-from-060), [account session column upgrade](../CHANGELOG.md#upgrade-the-confirmations-table-from-070), [binding](../src/intent_hash.ts), [issuance and spend](../src/password_confirmations.ts).

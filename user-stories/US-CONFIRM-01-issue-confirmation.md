@@ -11,13 +11,13 @@ As a signed-in account holder, I want to confirm my password for a named sensiti
 
 ## Acceptance criteria
 
-- The host supplies the operation name (`operation`) and resource key (`scope`) as strings of 1–255 characters, a required intent made only of plain JSON values (finite numbers and safe integers; hashed inside an `{action, scope, intent}` wrapper, so it may nest at most 31 container levels around a value, and a value at depth 33 or deeper is refused), and the password string. These are API inputs, not package-rendered form fields.
+- The host supplies the operation name (`operation`) and resource key (`scope`) as strings of 1–255 UTF-16 code units (PostgreSQL refuses NUL in either field), a required intent made only of plain JSON values (finite numbers and safe integers; hashed inside an `{action, scope, intent}` wrapper, so it may nest at most 31 container levels around a value, and a value at depth 33 or deeper is refused), and the password string. These are API inputs, not package-rendered form fields.
 - In the default required mode, the [host authorisation callback](US-CONFIRM-09-register-authorization.md) runs before password verification and again before issue. Only literal `true` permits issuance. Both policy calls receive the Kit context and the same deeply frozen canonical `{ operation, scope, intent }` snapshot used to bind the proof. In explicitly configured `'password-only'` mode, the host handles operation authorisation.
 - If Account Kit reports `E_ACCOUNT_KIT_POST_COMMIT` while taking the stage-one snapshot, issuance stops before verification. If issuance committed and then reports this error, the host has no ID to return. Ask for a fresh confirmation and let the orphan expire. [README errors](../README.md#errors)
 - A successful issuance and throttle reset returns `confirmationId` and `expiresAt`. The ID is opaque, generated from 128 random bits encoded as 36 hexadecimal-and-hyphen characters. The layout carries no UUID version or variant guarantee. A malformed or wrong password, stale verification, missing sign-in registry, refusal or exhausted throttle returns an error and issues nothing.
 - Default failed-attempt budget is 5 per account per minute, then a 20-minute block; `throttle: false` requires host throttling reserved before hash verification.
 
-- The service snapshots the current account input before either [Kit transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary). For a tracked session, supply its account ID, current revision (which can be `null`) and session handle. A passwordless account, or a missing hash or non-string password from a custom `readPasswordHash`, follows the wrong-password path. With the default reader, a `usersTable` row that is missing, has another email or has no string password throws a configuration `RuntimeException` before any attempt is charged. The verifier runs outside the transaction. A successful check starts the window, then the service reacquires the same account, checks permission again and persists the deadline. After the transaction succeeds, it resets the limiter. A reset failure propagates after the row is committed, leaving its ID unavailable; request a fresh confirmation and let the orphan expire. The returned `expiresAt` is epoch milliseconds.
+- The service snapshots the current account input and builds one canonical request before either [Kit transaction](REFERENCE.md#kit-transaction-and-sign-in-boundary). For a tracked session, supply its account ID, current revision (which can be `null`) and session handle. A passwordless account, a null hash from a custom `readPasswordHash`, or a non-string submitted password follows the wrong-password path. With the default reader, a `usersTable` row that is missing, has another email or has no string password throws a configuration `RuntimeException` before any attempt is charged. The verifier runs outside the transaction. A successful check starts the window, then the service reacquires the same account, checks permission again and persists the deadline. After the transaction succeeds, it resets the limiter. A reset failure propagates after the row is committed, leaving its ID unavailable; request a fresh confirmation and let the orphan expire. The returned `expiresAt` is epoch milliseconds.
 - Both issuance transactions depend on Account Kit's `withCurrent` session check, which applies the [effective idle expiry](REFERENCE.md#effective-session-idle-expiry). An idle-expired tracked session is refused before password verification at the first check, or after verification but before insertion at the second check, even when stored `expires_at` is in the future.
 - Only the JSON projection contributes to the intent hash. Object keys sort by UTF-16 code units and array order matters. Unsupported values, sparse arrays, unsafe integers and nesting beyond depth 32 are refused. Negative zero hashes as zero. Use strings for identifiers outside the safe integer range. [Binding rules and edge cases](../tests/intent_hash.spec.ts)
 
@@ -41,7 +41,7 @@ Scope: package service path; HTTP request validation, cross-site protection and 
 
 ```mermaid
 flowchart TD
-    A["confirmPassword(input, request); snapshotCurrentAccount"] --> B{"buildConfirmationBinding validates, freezes canonical request and hashes it"}
+    A["confirmPassword(input, request); snapshotCurrentAccount"] --> B{"Reject PostgreSQL NUL text; buildConfirmationBinding validates, freezes and hashes the request"}
     B -->|Invalid| X["Binding, account/permission, or Kit session refusal; no proof"]
     B -->|Valid| C{"withCurrent accepts account and sign-in; configured authorize allows frozen request?"}
     C -->|No| X
@@ -55,7 +55,7 @@ flowchart TD
     D -->|No| D2["Throttle refusal (429) or limiter fault; no hash run, no row issued"]
     D -->|Yes| E
     E --> F{"Verification outcome?"}
-    F -->|Wrong, non-string or no hash| G["Record completed failure if throttled; deny; no row"]
+    F -->|Wrong, non-string or no hash| G["Record completed failure if throttled; deny or propagate store error; no row"]
     F -->|Verifier throws| V["Refund reservation if throttled; rethrow (AggregateError if refund fails)"]
     F -->|Correct| W["Read verifiedAt"]
     W --> H{"Stage 2 accepts same account and current sign-in; configured authorize allows same request?"}
