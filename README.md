@@ -5,7 +5,7 @@
 [![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933)](package.json)
 [![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
 
-> Pre-release (`0.13.0`). Installed from GitHub releases; not published to npm.
+> Pre-release (`0.13.1`). Installed from GitHub releases; not published to npm.
 
 Step-up password confirmation for sensitive operations in AdonisJS 7 applications using
 [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit) — for example:
@@ -38,10 +38,10 @@ transaction as your write.
 
 Requires Node.js 24+, AdonisJS 7, `@adonisjs/assembler` 8.x (dev dependency for configure) and
 Account Kit `0.17.3` with `strategy: 'session'` and `sessionManagement` enabled
-([0.13.0 release notes](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/tag/v0.13.0)):
+([0.13.1 release notes](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/tag/v0.13.1)):
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.13.0/kevinjohn-adonisjs-confirm-action-with-password-0.13.0.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.13.1/kevinjohn-adonisjs-confirm-action-with-password-0.13.1.tgz
 node ace configure @kevinjohn/adonisjs-confirm-action-with-password
 node ace migration:run
 ```
