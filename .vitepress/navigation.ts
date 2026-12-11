@@ -1,6 +1,7 @@
 export const nav = [
   { text: 'Guide', link: '/guide/' },
   { text: 'Configuration', link: '/guide/configuration' },
+  { text: 'Recipes', link: '/recipes/recover-a-confirmed-write' },
   { text: 'Reference', link: '/reference/' },
   { text: 'API', link: '/reference/api/' },
 ]
@@ -14,6 +15,10 @@ export const sidebar = [
       { text: 'Configuration', link: '/guide/configuration' },
       { text: 'Errors and operations', link: '/guide/operations' },
     ],
+  },
+  {
+    text: 'Recipes',
+    items: [{ text: 'Recover a confirmed write', link: '/recipes/recover-a-confirmed-write' }],
   },
   {
     text: 'Reference',

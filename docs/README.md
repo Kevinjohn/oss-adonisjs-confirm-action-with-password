@@ -8,6 +8,7 @@ Step-up password confirmation for sensitive operations in AdonisJS 7 application
 - [Install and use](guide/getting-started.md): prerequisites, configuration command and a complete issue/spend flow.
 - [Configuration](guide/configuration.md): password storage, authorisation and throttling options.
 - [Errors and operations](guide/operations.md): errors, recovery, pruning, clocks and deployment boundaries.
+- [Recover a confirmed write](recipes/recover-a-confirmed-write.md): check persisted state after a post-commit failure.
 - [Public entry points](reference/): package exports and their roles.
 - [API overview](reference/api-overview.md): public entry points and instructions for generating the TypeDoc reference.
 
@@ -17,7 +18,3 @@ Step-up password confirmation for sensitive operations in AdonisJS 7 application
 - [Changelog](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/CHANGELOG.md)
 - [Security policy](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/SECURITY.md)
 - [Contributing](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/CONTRIBUTING.md)
-
-## GitHub Pages
-
-The docs workflow builds and validates the site on pull requests, then deploys it from `main` after pushes or a manual run. For the first deployment, set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. The public site uses the repository path `/oss-adonisjs-confirm-action-with-password/`.
