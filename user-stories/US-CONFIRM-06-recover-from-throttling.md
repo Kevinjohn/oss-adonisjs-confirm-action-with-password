@@ -13,6 +13,7 @@ As a signed-in account holder, I want to know when I can try my password again s
 
 - Issuance reserves an account-wide slot before running a password hash. Parallel checks and multiple sign-ins share the budget when they use the same limiter store. Hosts sharing a limiter store also share blocks across app instances; transitions are serialized per service instance, while separate processes can interleave individual store operations; memory stores have separate per-process budgets. Another account keeps its own budget. [Database limiter fixtures](../tests/host_compatibility.spec.ts)
 - In-flight reservations can exhaust the budget before any wrong password completes. Completed wrong passwords count towards the block. Throttled retries leave the existing deadline intact. A correct password reaches the issuance transaction. A refusal there leaves the reservation charged until the limiter state expires or resets. A successful issuance clears the attempt, failure and block keys after commit; a reset failure propagates after the proof is saved without returning its ID. A verifier exception attempts to refund its reservation while its original budget is still eligible; it does not refund an expired or reset budget or an active block. If refund also fails, an AggregateError carries both causes.
+- Arming a block writes its key, clears the attempt counter, then deletes the failure counter. Store faults propagate and can leave partial state. A failed block write leaves counters until the counting window ends. A failed attempt-counter deletion can keep a correct password blocked after a shorter block expires. A failed failure-counter deletion can make the next wrong password re-arm the block.
 - The exception exposes `retryAfterSeconds`. The exception sets the HTTP `Retry-After` header and renders the negotiated response. A timed retry still requires a current sign-in, permission and the right password. With `throttle: false` the host owns its throttle rules.
 
 ## User flow
@@ -41,13 +42,13 @@ flowchart TD
     V -->|Host override or non-HTTP| W["Caller can read retryAfterSeconds"]
     B -->|Limiter fault| L["Propagate limiter error"]
     B -->|No, reserved| E{"Password verification outcome?"}
-    E -->|Wrong| F{"recordPasswordFailure reaches requests?"}
-    F -->|Yes| G["Set block key; delete attempt and failure counts"]
+    E -->|Wrong| F{"recordPasswordFailure reaches requests and block inactive?"}
+    F -->|Yes| G["Set block key, then clear attempt counter, then delete failure counter"]
     G --> H["Throw E_PASSWORD_CONFIRMATION_DENIED"]
     F -->|No| H
     E -->|Throws| I["Refund attempt; rethrow, or AggregateError if refund fails"]
     E -->|Correct| J["Record verifiedAt; run stage 2 issuance as in US-CONFIRM-01"]
-    J -->|Stage 2 fails| Q["Propagate Kit or issuance error without refund or reset"]
+    J -->|Stage 2 fails| Q["Propagate Kit or issuance error without refund or reset; a post-commit failure can leave an issued proof"]
     J -->|Transaction succeeds| K["Reset attempt, failure and block keys"]
     K -->|Reset succeeds| O["Return issued proof"]
     K -->|Reset fails| P["Propagate limiter error; committed proof ID is unavailable"]
@@ -55,4 +56,4 @@ flowchart TD
     G -->|Limiter fault| L
 ```
 
-**Code references:** [Implementation](../src/password_confirmations.ts), [regression evidence](../tests/throttle.spec.ts).
+**Code references:** [Implementation](../src/password_confirmations.ts), [HTTP exception](../src/errors.ts), [regression evidence](../tests/throttle.spec.ts).

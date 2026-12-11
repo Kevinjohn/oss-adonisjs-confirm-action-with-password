@@ -14,7 +14,7 @@ As an application test author, I want to install scoped service overrides so tha
 - Supply the application instance and a required `PasswordConfirmationsOverrides` object. Its members are individually optional. An omitted member or an explicit `undefined` uses the real implementation. A defined own override is returned as supplied. Install the fake before making the service calls it should affect. The provider still resolves the real manager and its dependencies.
 - The helper refuses a missing provider binding or a second active fake in the same application. Each application owns its own registry.
 - The overrides affect the container-managed service, including the service available from `services/main`. Methods that fall through are bound to the real service.
-- The returned `PasswordConfirmationsFake` handle restores normal service access when its `using` scope exits or when `restore()` is called. Repeated restoration of the same handle has no effect.
+- The public root and `/types` entry points also expose the fake types. The returned `PasswordConfirmationsFake` handle restores normal service access when its `using` scope exits or when `restore()` is called. Repeated restoration of the same handle has no effect.
 
 ## User flow
 
