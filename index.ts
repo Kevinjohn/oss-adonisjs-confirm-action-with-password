@@ -7,6 +7,8 @@
  * file that was distributed with this source code.
  */
 
+/** @module Package entry point */
+
 export * as errors from './src/errors.ts'
 
 export { configure } from './configure.ts'

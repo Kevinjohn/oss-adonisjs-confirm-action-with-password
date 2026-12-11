@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Publish the documentation on GitHub Pages and document recovery after a confirmed write.
+
 ## 0.13.0 - 2026-12-10
 
 - Add a documentation site and generated TypeScript API reference, with local Markdown checks and a documentation build in CI.

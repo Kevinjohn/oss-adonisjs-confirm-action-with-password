@@ -8,6 +8,7 @@ Step-up password confirmation for sensitive operations in AdonisJS 7 application
 - [Install and use](guide/getting-started.md): prerequisites, configuration command and a complete issue/spend flow.
 - [Configuration](guide/configuration.md): password storage, authorisation and throttling options.
 - [Errors and operations](guide/operations.md): errors, recovery, pruning, clocks and deployment boundaries.
+- [Recover a confirmed write](recipes/recover-a-confirmed-write.md): check persisted state after a post-commit failure.
 - [Public entry points](reference/): package exports and their roles.
 - [API overview](reference/api-overview.md): public entry points and instructions for generating the TypeDoc reference.
 

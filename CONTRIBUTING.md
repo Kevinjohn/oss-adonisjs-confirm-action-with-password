@@ -84,6 +84,10 @@ The preview and build generate their own API input. Keep generated output out of
 `pnpm check:changed` selects both `docs:check` and `docs:build` when Markdown, site configuration,
 or other documentation inputs change. With `--static`, it still checks Markdown and skips the site build.
 
+The docs workflow uploads the built site on pull requests and deploys successful builds from `main`
+to GitHub Pages. Before the first deployment, set **Settings → Pages → Source** to **GitHub Actions**.
+The workflow also supports a manual deployment from `main`.
+
 ## Code layout
 
 - `src/` holds the confirmation service, configuration helper, errors, intent hashing and types.

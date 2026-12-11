@@ -28,6 +28,7 @@ declare module '@adonisjs/core/types' {
 export default class PasswordConfirmationsProvider {
   constructor(protected app: ApplicationService) {}
 
+  /** Registers the manager binding and deferred authorisation loader. */
   register() {
     this.app.container.singleton(
       PasswordConfirmationAuthorization,

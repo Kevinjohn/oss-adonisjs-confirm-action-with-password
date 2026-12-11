@@ -7,6 +7,8 @@
  * file that was distributed with this source code.
  */
 
+/** @module Application confirmation service */
+
 import app from '@adonisjs/core/services/app'
 import type { PasswordConfirmations } from '../src/password_confirmations.ts'
 
