@@ -294,6 +294,7 @@ ahead removes rows up to the skew early.
 | [Access Control](https://github.com/Kevinjohn/oss-adonisjs-access-control)       | Team memberships, ranked roles and Bouncer abilities                                                                                                                                                             |
 | **Confirm Action with Password**                                                 | Step-up password confirmation (this package)                                                                                                                                                                     |
 | [Masquerade](https://github.com/Kevinjohn/oss-adonisjs-masquerade)               | Time-bounded support impersonation                                                                                                                                                                               |
+| [Audit Log](https://github.com/Kevinjohn/oss-adonisjs-audit-log)                 | Transactional security and domain audit logging with zero-coupling suite adapters                                                                                                                                |
 | [Starter Examples](https://github.com/Kevinjohn/oss-adonisjs-starter-examples)   | The v0.21.0 [password confirmation cookbook](https://github.com/Kevinjohn/oss-adonisjs-starter-examples/blob/v0.21.0/docs/cookbook/password-confirmation.md) uses Confirm Action 0.11.1 with Account Kit 0.16.0. |
 
 ## Where to go next
