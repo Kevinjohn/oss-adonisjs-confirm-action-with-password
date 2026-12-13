@@ -42,6 +42,7 @@ Run the repository scripts, not the bare tools. They carry the flags used by CI.
 | `pnpm typecheck`     | Runs TypeScript without emitting                                     |
 | `pnpm quick:test`    | Runs the Japa suite against SQLite by default                        |
 | `pnpm test`          | Runs `pnpm lint` and `pnpm quick:test` with coverage thresholds      |
+| `pnpm check`         | Runs formatting, lint, typecheck and the covered SQLite suite        |
 | `pnpm check:changed` | Runs format, lint, typecheck and the tests selected by your changes  |
 | `pnpm build`         | Runs `pnpm lint`, compiles to `build/`, emits types and copies stubs |
 | `pnpm release`       | Runs the full release verification checks                            |
