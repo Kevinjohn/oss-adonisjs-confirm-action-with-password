@@ -6,7 +6,7 @@ As a host application operator, I want to establish the outcome of a confirmed w
 **Access:** The host handles the protected operation and can read its persisted result under the application's normal resource access checks.
 **Entry:** The host receives Account Kit's `E_ACCOUNT_KIT_POST_COMMIT` with `committed === true` from `withConfirmation` or from the `withCurrent` transaction in which it called `consume`.
 **Documentation:** [Recover a confirmed write](../docs/recipes/recover-a-confirmed-write.md)
-**Source:** [Confirmation spend](../src/password_confirmations.ts), [Account Kit transaction engine](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/1057020503e4035a7d70e6318c05027206b6a120/src/transaction.ts)
+**Source:** [Confirmation spend](../src/password_confirmations.ts), [Account Kit transaction engine](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/2de2db24364ef5bbbd4acd5e842b28fece2358d6/src/transaction.ts)
 
 ## Acceptance criteria
 
@@ -42,4 +42,4 @@ flowchart TD
     F -->|No| I["Reconcile before requesting fresh proof for another attempt"]
 ```
 
-**Code references:** [Shared spend flow](US-CONFIRM-02-spend-confirmation.md#code-flow), [Kit transaction engine](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/1057020503e4035a7d70e6318c05027206b6a120/src/transaction.ts), [host recovery recipe](../docs/recipes/recover-a-confirmed-write.md).
+**Code references:** [Shared spend flow](US-CONFIRM-02-spend-confirmation.md#code-flow), [Kit transaction engine](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/2de2db24364ef5bbbd4acd5e842b28fece2358d6/src/transaction.ts), [host recovery recipe](../docs/recipes/recover-a-confirmed-write.md).

@@ -1,6 +1,6 @@
 # Capability coverage
 
-See the [reviewed source revision](README.md) for the release baseline. Existing story IDs and paths carry forward. New identifies a newly documented story.
+See the [reviewed source revision](README.md) for the release baseline. All 12 stories retain their IDs and paths.
 
 | Story                                                          | Operation                                                       | Access                                                                                | Status   | Catalogue |
 | -------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------- | --------- |
@@ -14,5 +14,5 @@ See the [reviewed source revision](README.md) for the release baseline. Existing
 | [US-CONFIRM-08](US-CONFIRM-08-verify-release-archive.md)       | Verify and release the candidate archive                        | Main workflow dispatch and release permission, or local candidate gate.               | Operator | Existing  |
 | [US-CONFIRM-09](US-CONFIRM-09-register-authorization.md)       | Configure required policy or explicit password-only mode        | Host developer who controls package config or provider boot                           | Operator | Existing  |
 | [US-CONFIRM-10](US-CONFIRM-10-fake-confirmations.md)           | Override confirmation service members in a test                 | Application test author with provider registered                                      | Current  | Existing  |
-| [US-CONFIRM-11](US-CONFIRM-11-recover-confirmed-write.md)      | Reconcile a confirmed write after a post-commit error           | Host handler with ordinary access to the persisted result                             | Operator | New       |
-| [US-CONFIRM-12](US-CONFIRM-12-check-consumer-compatibility.md) | Exercise the packed candidate across peer and database profiles | Package maintainer with the supported checkout and selected database                  | Operator | New       |
+| [US-CONFIRM-11](US-CONFIRM-11-recover-confirmed-write.md)      | Reconcile a confirmed write after a post-commit error           | Host handler with ordinary access to the persisted result                             | Operator | Existing  |
+| [US-CONFIRM-12](US-CONFIRM-12-check-consumer-compatibility.md) | Exercise the packed candidate across peer and database profiles | Package maintainer with the supported checkout and selected database                  | Operator | Existing  |
