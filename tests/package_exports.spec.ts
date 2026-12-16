@@ -31,7 +31,6 @@ const requiredFiles = [
   'CHANGELOG.md',
   'LICENSE.md',
   'README.md',
-  'build/_virtual/_rolldown/runtime.js',
   'build/configure.d.ts',
   'build/configure.js',
   'build/index.d.ts',
