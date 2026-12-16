@@ -9,9 +9,8 @@
  * file that was distributed with this source code.
  */
 
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { mkdir, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runConsumerApp } from './helpers/consumer/consumer_app.ts'
 import { parseConsumerArguments } from './helpers/consumer/arguments.ts'
