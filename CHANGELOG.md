@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.13.2 - 2026-12-17
+
+- Require Account Kit 0.17.5 exactly. Upgrade both packages together.
+- Share request validation across confirmation and consumption, and refresh build tooling.
+
 ## 0.13.1 - 2026-12-11
 
 - Require Account Kit `0.17.4` exactly. Upgrade the packages together.
