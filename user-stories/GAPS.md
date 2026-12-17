@@ -10,11 +10,11 @@ snapshot, confirmation issuance and protected spend. A post-commit failure at th
 error. [US-CONFIRM-11](US-CONFIRM-11-recover-confirmed-write.md) traces the committed outcome
 and the host handoff.
 
-## Guide discrepancy
+## Throttling and sign-in guidance
 
-The [error table](../README.md#errors) describes `E_PASSWORD_CONFIRMATION_THROTTLED` as too many wrong passwords. The [admission path](../src/password_confirmations.ts) also returns it when in-flight reservations saturate the budget before wrong checks complete. [US-CONFIRM-06](US-CONFIRM-06-recover-from-throttling.md) records both cases. The [operations guide](../docs/guide/operations.md#errors-and-operations) also describes only an account block. The guide wording remains open.
+**Fixed.** The [error table](../README.md#errors) and [operations guide](../docs/guide/operations.md#errors-and-operations) cover both exhausted reservations and an active block. [US-CONFIRM-06](US-CONFIRM-06-recover-from-throttling.md) follows the [admission path](../src/password_confirmations.ts) through both outcomes.
 
-The earlier lifecycle guide section is no longer present in the current README. The [revocation spec](../tests/revocation.spec.ts) supplies evidence for the cases recorded in [US-CONFIRM-03](US-CONFIRM-03-revoke-confirmations.md), while the [README](../README.md#key-boundaries) states the session boundary. Whether to restore detailed lifecycle and custom guard guidance in the guide remains open.
+**Fixed.** The [sign-in lifecycle guide](../docs/guide/operations.md#sign-in-changes-and-outstanding-confirmations) documents revocation and replacement with a custom guard, matching the [revocation tests](../tests/revocation.spec.ts) and [US-CONFIRM-03](US-CONFIRM-03-revoke-confirmations.md).
 
 ## Retained boundaries
 

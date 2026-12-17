@@ -27,7 +27,7 @@ transaction as your write.
 - **Atomic spend.** `withConfirmation()` spends the proof in the same transaction as your mutation.
   If your callback throws before commit, the spend rolls back with the write.
 - **Built-in brute-force throttling.** Reserves attempts atomically through `@adonisjs/limiter`
-  before hashing (default: 5 failed checks per minute, then a 20-minute block).
+  before hashing. In-flight checks occupy slots. By default, five wrong passwords within a minute trigger a 20-minute block.
 - **Non-blocking hash verification.** Reads the password hash under the Account Kit lock, verifies
   outside the transaction, then rechecks and issues.
 - **Test fakes included.** Override methods per test via `fakePasswordConfirmations(app, ...)` from
@@ -127,15 +127,15 @@ call `passwordConfirmations.consume(context, ...)`.
 Edit `config/password_confirmations.ts` after running the configure hook. Use `defineConfig` to
 validate options and fill in defaults.
 
-| Option                | Default or purpose                                                                                                                                                                                                     |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `window`              | `'5m'` from password verification to the spend deadline. A duration string, or a whole number of milliseconds.                                                                                                         |
-| `table`, `usersTable` | `password_confirmations` and `users`. Keep them aligned with the migration and with Account Kit's users table.                                                                                                         |
-| `readPasswordHash`    | Reads `usersTable.password` through the Account Kit transaction, for the row whose `id` and `email` match the account. Without such a row and hash it throws `RuntimeException`.                                       |
-| `verifyPassword`      | Uses the app's hash service. Supply the comparison used by your adapter if it differs.                                                                                                                                 |
-| `authorization`       | Defaults to `'required'`. Choose `'password-only'` when the host handles access checks separately.                                                                                                                     |
-| `authorize`           | In required mode, supply the operation policy here or register it from a host provider.                                                                                                                                |
-| `throttle`            | Five wrong checks per account per minute, then a 20-minute block. Set `requests`, `duration` and `blockDuration` to tune it. With `false`, the host must reserve attempts before hashing using a shared limiter store. |
+| Option                | Default or purpose                                                                                                                                                                                                                                                                              |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `window`              | `'5m'` from password verification to the spend deadline. A duration string, or a whole number of milliseconds.                                                                                                                                                                                  |
+| `table`, `usersTable` | `password_confirmations` and `users`. Keep them aligned with the migration and with Account Kit's users table.                                                                                                                                                                                  |
+| `readPasswordHash`    | Reads `usersTable.password` through the Account Kit transaction, for the row whose `id` and `email` match the account. Without such a row and hash it throws `RuntimeException`.                                                                                                                |
+| `verifyPassword`      | Uses the app's hash service. Supply the comparison used by your adapter if it differs.                                                                                                                                                                                                          |
+| `authorization`       | Defaults to `'required'`. Choose `'password-only'` when the host handles access checks separately.                                                                                                                                                                                              |
+| `authorize`           | In required mode, supply the operation policy here or register it from a host provider.                                                                                                                                                                                                         |
+| `throttle`            | Five slots per account per minute. In-flight checks reserve slots. Five completed wrong attempts in that window trigger a 20-minute block. Set `requests`, `duration` and `blockDuration` to tune it. With `false`, the host must reserve attempts before hashing using a shared limiter store. |
 
 The confirmation stores an expiry when issued. Shortening `window` applies immediately to
 existing confirmations. Lengthening it preserves every stored deadline.
@@ -255,15 +255,15 @@ validation. Previously issued IDs remain spendable within their existing window 
 Match exceptions via `instanceof errors.<CODE>` from
 `@kevinjohn/adonisjs-confirm-action-with-password`:
 
-| Code                                                | Status | Meaning                                                      |
-| --------------------------------------------------- | ------ | ------------------------------------------------------------ |
-| `E_PASSWORD_CONFIRMATION_REQUIRED`                  | 403    | Missing, spent, expired, or bound to another sign-in/request |
-| `E_PASSWORD_CONFIRMATION_DENIED`                    | 403    | Wrong password                                               |
-| `E_PASSWORD_CONFIRMATION_THROTTLED`                 | 429    | Too many wrong passwords (`retryAfterSeconds` set)           |
-| `E_PASSWORD_CONFIRMATION_STALE`                     | 403    | Window elapsed between password check and issuance           |
-| `E_PASSWORD_CONFIRMATION_FORBIDDEN`                 | 403    | Host `authorize` callback did not return `true`              |
-| `E_PASSWORD_CONFIRMATION_INVALID_REQUEST`           | 400    | Malformed `operation`, `scope` or non-JSON `intent`          |
-| `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED` | 500    | Missing Account Kit session row                              |
+| Code                                                | Status | Meaning                                                                         |
+| --------------------------------------------------- | ------ | ------------------------------------------------------------------------------- |
+| `E_PASSWORD_CONFIRMATION_REQUIRED`                  | 403    | Missing, spent, expired, or bound to another sign-in/request                    |
+| `E_PASSWORD_CONFIRMATION_DENIED`                    | 403    | Wrong password                                                                  |
+| `E_PASSWORD_CONFIRMATION_THROTTLED`                 | 429    | All attempt slots are taken or the account is blocked (`retryAfterSeconds` set) |
+| `E_PASSWORD_CONFIRMATION_STALE`                     | 403    | Window elapsed between password check and issuance                              |
+| `E_PASSWORD_CONFIRMATION_FORBIDDEN`                 | 403    | Host `authorize` callback did not return `true`                                 |
+| `E_PASSWORD_CONFIRMATION_INVALID_REQUEST`           | 400    | Malformed `operation`, `scope` or non-JSON `intent`                             |
+| `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED` | 500    | Missing Account Kit session row                                                 |
 
 Account Kit's `E_ACCOUNT_KIT_POST_COMMIT` (`error.committed === true`) passes through. It means
 an Account Kit transaction committed before a post-commit callback failed. Recovery depends on

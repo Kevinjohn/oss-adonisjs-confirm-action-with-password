@@ -41,12 +41,12 @@ Scope: package service path; HTTP request validation, cross-site protection and 
 
 ```mermaid
 flowchart TD
-    A["withConfirmation(input, request, run)"] --> S{"Snapshot current input and ID; validate and bind request before Kit transaction"}
+    A["withConfirmation(input, request, run)"] --> S{"Snapshot current input and ID; #bindRequest checks PostgreSQL text and binds the request before the Kit transaction"}
     S -->|Valid request| B{"authentication.withCurrent accepts snapshotted input?"}
     S -->|Invalid request| C2
     B -->|No| X["Kit refusal before consume, including effective idle expiry"]
     B -->|Yes| C{"#consume: registry sign-in ID present?"}
-    A2["Caller already inside withCurrent calls consume(context, request)"] --> A3{"Capture ID; validate and bind request in caller transaction"}
+    A2["Caller already inside withCurrent calls consume(context, request)"] --> A3{"Capture ID; #bindRequest checks PostgreSQL text and binds the request in the caller transaction"}
     A3 -->|Valid request| C
     A3 -->|Invalid request| C2
     C2["E_PASSWORD_CONFIRMATION_INVALID_REQUEST (400); no update"]
