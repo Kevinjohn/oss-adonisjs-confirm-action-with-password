@@ -427,10 +427,7 @@ export class PasswordConfirmations {
     // The Kit reads these fields on every call. A host that refreshes its credential object in
     // place must not move stage two onto another sign-in than the one whose hash was checked.
     const current = snapshotCurrentAccount(input)
-    const { operation, scope, intent } = request
-    this.#assertPostgresText(operation, 'operation')
-    this.#assertPostgresText(scope, 'scope')
-    const binding = buildConfirmationBinding({ operation, scope, intent })
+    const binding = this.#bindRequest(request)
     const password = request.password
     const issuanceSnapshot = await this.#accountKit.authentication.withCurrent(
       current,
@@ -541,9 +538,7 @@ export class PasswordConfirmations {
    */
   async consume(context: KitContext, request: ConsumeRequest) {
     const { operation, scope, intent, confirmationId } = request
-    this.#assertPostgresText(operation, 'operation')
-    this.#assertPostgresText(scope, 'scope')
-    const binding = buildConfirmationBinding({ operation, scope, intent })
+    const binding = this.#bindRequest({ operation, scope, intent })
     await this.#consume(context, binding, confirmationId)
   }
 
@@ -616,9 +611,7 @@ export class PasswordConfirmations {
   ): Promise<T> {
     const current = snapshotCurrentAccount(input)
     const { operation, scope, intent, confirmationId } = request
-    this.#assertPostgresText(operation, 'operation')
-    this.#assertPostgresText(scope, 'scope')
-    const binding = buildConfirmationBinding({ operation, scope, intent })
+    const binding = this.#bindRequest({ operation, scope, intent })
     return this.#accountKit.authentication.withCurrent(current, async (context) => {
       await this.#consume(context, binding, confirmationId)
       return run(context, binding.request)
@@ -653,6 +646,13 @@ export class PasswordConfirmations {
         .delete(),
     ]
     return deleted.reduce((sum, result) => sum + extractAffectedRowCount(result), 0)
+  }
+
+  #bindRequest(request: ConfirmationRequest) {
+    const { operation, scope, intent } = request
+    this.#assertPostgresText(operation, 'operation')
+    this.#assertPostgresText(scope, 'scope')
+    return buildConfirmationBinding({ operation, scope, intent })
   }
 
   #assertPostgresText(value: unknown, field: 'operation' | 'scope') {

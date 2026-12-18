@@ -31,7 +31,6 @@ const requiredFiles = [
   'CHANGELOG.md',
   'LICENSE.md',
   'README.md',
-  'build/_virtual/_rolldown/runtime.js',
   'build/configure.d.ts',
   'build/configure.js',
   'build/index.d.ts',
@@ -74,6 +73,12 @@ test.group('Package exports', () => {
     assert.deepEqual(manifest.exports, requiredExports)
   })
   if (!process.env.TEST_BUILT_EXPORTS) return
+
+  test('build excludes tests and tooling directories', async () => {
+    const entries = await readdir(new URL('../build/', import.meta.url))
+    for (const directory of ['tests', 'bin'])
+      assert.ok(!entries.includes(directory), `Unexpected build/${directory}`)
+  })
 
   test('loads built entries and checks the packed inventory', async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), 'confirm-action-built-exports-'))

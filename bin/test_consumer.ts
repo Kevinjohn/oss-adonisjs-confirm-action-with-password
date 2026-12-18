@@ -9,11 +9,10 @@
  * file that was distributed with this source code.
  */
 
-import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { mkdir, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runConsumerApp } from './helpers/consumer/consumer_app.ts'
 import { parseConsumerArguments } from './helpers/consumer/arguments.ts'

@@ -5,7 +5,7 @@
 [![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933)](package.json)
 [![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
 
-> Pre-release (`0.13.1`). Installed from GitHub releases; not published to npm.
+> Pre-release (`0.13.2`). Installed from GitHub releases; not published to npm.
 
 Step-up password confirmation for sensitive operations in AdonisJS 7 applications using
 [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit) — for example:
@@ -27,7 +27,7 @@ transaction as your write.
 - **Atomic spend.** `withConfirmation()` spends the proof in the same transaction as your mutation.
   If your callback throws before commit, the spend rolls back with the write.
 - **Built-in brute-force throttling.** Reserves attempts atomically through `@adonisjs/limiter`
-  before hashing (default: 5 failed checks per minute, then a 20-minute block).
+  before hashing. In-flight checks occupy slots. By default, five wrong passwords within a minute trigger a 20-minute block.
 - **Non-blocking hash verification.** Reads the password hash under the Account Kit lock, verifies
   outside the transaction, then rechecks and issues.
 - **Test fakes included.** Override methods per test via `fakePasswordConfirmations(app, ...)` from
@@ -37,11 +37,11 @@ transaction as your write.
 ## Install
 
 Requires Node.js 24+, AdonisJS 7, `@adonisjs/assembler` 8.x (dev dependency for configure) and
-Account Kit `0.17.4` with `strategy: 'session'` and `sessionManagement` enabled
-([0.13.1 release notes](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/tag/v0.13.1)):
+Account Kit `0.17.5` with `strategy: 'session'` and `sessionManagement` enabled
+([0.13.2 release notes](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/tag/v0.13.2)):
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.13.1/kevinjohn-adonisjs-confirm-action-with-password-0.13.1.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.13.2/kevinjohn-adonisjs-confirm-action-with-password-0.13.2.tgz
 node ace configure @kevinjohn/adonisjs-confirm-action-with-password
 node ace migration:run
 ```
@@ -127,15 +127,15 @@ call `passwordConfirmations.consume(context, ...)`.
 Edit `config/password_confirmations.ts` after running the configure hook. Use `defineConfig` to
 validate options and fill in defaults.
 
-| Option                | Default or purpose                                                                                                                                                                                                     |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `window`              | `'5m'` from password verification to the spend deadline. A duration string, or a whole number of milliseconds.                                                                                                         |
-| `table`, `usersTable` | `password_confirmations` and `users`. Keep them aligned with the migration and with Account Kit's users table.                                                                                                         |
-| `readPasswordHash`    | Reads `usersTable.password` through the Account Kit transaction, for the row whose `id` and `email` match the account. Without such a row and hash it throws `RuntimeException`.                                       |
-| `verifyPassword`      | Uses the app's hash service. Supply the comparison used by your adapter if it differs.                                                                                                                                 |
-| `authorization`       | Defaults to `'required'`. Choose `'password-only'` when the host handles access checks separately.                                                                                                                     |
-| `authorize`           | In required mode, supply the operation policy here or register it from a host provider.                                                                                                                                |
-| `throttle`            | Five wrong checks per account per minute, then a 20-minute block. Set `requests`, `duration` and `blockDuration` to tune it. With `false`, the host must reserve attempts before hashing using a shared limiter store. |
+| Option                | Default or purpose                                                                                                                                                                                                                                                                              |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `window`              | `'5m'` from password verification to the spend deadline. A duration string, or a whole number of milliseconds.                                                                                                                                                                                  |
+| `table`, `usersTable` | `password_confirmations` and `users`. Keep them aligned with the migration and with Account Kit's users table.                                                                                                                                                                                  |
+| `readPasswordHash`    | Reads `usersTable.password` through the Account Kit transaction, for the row whose `id` and `email` match the account. Without such a row and hash it throws `RuntimeException`.                                                                                                                |
+| `verifyPassword`      | Uses the app's hash service. Supply the comparison used by your adapter if it differs.                                                                                                                                                                                                          |
+| `authorization`       | Defaults to `'required'`. Choose `'password-only'` when the host handles access checks separately.                                                                                                                                                                                              |
+| `authorize`           | In required mode, supply the operation policy here or register it from a host provider.                                                                                                                                                                                                         |
+| `throttle`            | Five slots per account per minute. In-flight checks reserve slots. Five completed wrong attempts in that window trigger a 20-minute block. Set `requests`, `duration` and `blockDuration` to tune it. With `false`, the host must reserve attempts before hashing using a shared limiter store. |
 
 The confirmation stores an expiry when issued. Shortening `window` applies immediately to
 existing confirmations. Lengthening it preserves every stored deadline.
@@ -255,15 +255,15 @@ validation. Previously issued IDs remain spendable within their existing window 
 Match exceptions via `instanceof errors.<CODE>` from
 `@kevinjohn/adonisjs-confirm-action-with-password`:
 
-| Code                                                | Status | Meaning                                                      |
-| --------------------------------------------------- | ------ | ------------------------------------------------------------ |
-| `E_PASSWORD_CONFIRMATION_REQUIRED`                  | 403    | Missing, spent, expired, or bound to another sign-in/request |
-| `E_PASSWORD_CONFIRMATION_DENIED`                    | 403    | Wrong password                                               |
-| `E_PASSWORD_CONFIRMATION_THROTTLED`                 | 429    | Too many wrong passwords (`retryAfterSeconds` set)           |
-| `E_PASSWORD_CONFIRMATION_STALE`                     | 403    | Window elapsed between password check and issuance           |
-| `E_PASSWORD_CONFIRMATION_FORBIDDEN`                 | 403    | Host `authorize` callback did not return `true`              |
-| `E_PASSWORD_CONFIRMATION_INVALID_REQUEST`           | 400    | Malformed `operation`, `scope` or non-JSON `intent`          |
-| `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED` | 500    | Missing Account Kit session row                              |
+| Code                                                | Status | Meaning                                                                         |
+| --------------------------------------------------- | ------ | ------------------------------------------------------------------------------- |
+| `E_PASSWORD_CONFIRMATION_REQUIRED`                  | 403    | Missing, spent, expired, or bound to another sign-in/request                    |
+| `E_PASSWORD_CONFIRMATION_DENIED`                    | 403    | Wrong password                                                                  |
+| `E_PASSWORD_CONFIRMATION_THROTTLED`                 | 429    | All attempt slots are taken or the account is blocked (`retryAfterSeconds` set) |
+| `E_PASSWORD_CONFIRMATION_STALE`                     | 403    | Window elapsed between password check and issuance                              |
+| `E_PASSWORD_CONFIRMATION_FORBIDDEN`                 | 403    | Host `authorize` callback did not return `true`                                 |
+| `E_PASSWORD_CONFIRMATION_INVALID_REQUEST`           | 400    | Malformed `operation`, `scope` or non-JSON `intent`                             |
+| `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED` | 500    | Missing Account Kit session row                                                 |
 
 Account Kit's `E_ACCOUNT_KIT_POST_COMMIT` (`error.committed === true`) passes through. It means
 an Account Kit transaction committed before a post-commit callback failed. Recovery depends on
@@ -289,7 +289,7 @@ ahead removes rows up to the skew early.
 
 | Package                                                                          | Role                                                                                                                                                                                                             |
 | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit)             | Core account lifecycle (required peer `0.17.4`)                                                                                                                                                                  |
+| [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit)             | Core account lifecycle (required peer `0.17.5`)                                                                                                                                                                  |
 | [Account Admission](https://github.com/Kevinjohn/oss-adonisjs-account-admission) | Domain allowlists, invitation evidence and approval queues                                                                                                                                                       |
 | [Access Control](https://github.com/Kevinjohn/oss-adonisjs-access-control)       | Team memberships, ranked roles and Bouncer abilities                                                                                                                                                             |
 | **Confirm Action with Password**                                                 | Step-up password confirmation (this package)                                                                                                                                                                     |
@@ -302,16 +302,16 @@ ahead removes rows up to the skew early.
 - [Documentation site](https://kevinjohn.github.io/oss-adonisjs-confirm-action-with-password/) and
   [Documentation for main](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/docs/README.md)
   cover setup, operations and the generated API.
-- **User stories**: [user-stories/README.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.1/user-stories/README.md) — source-reviewed confirmation
+- **User stories**: [user-stories/README.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.2/user-stories/README.md) — source-reviewed confirmation
   flows, invalidation rules and Mermaid diagrams.
 - **Host integration**: [configuration and host contracts](#configuration-and-host-contracts).
 - **Project files**: [CHANGELOG.md](CHANGELOG.md),
-  [CONTRIBUTING.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.1/CONTRIBUTING.md),
-  [SECURITY.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.1/SECURITY.md).
+  [CONTRIBUTING.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.2/CONTRIBUTING.md),
+  [SECURITY.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.2/SECURITY.md).
 
 ## Supported AdonisJS versions
 
-Use AdonisJS 7, Node.js 24 or later and Account Kit 0.17.4 with the session strategy and
+Use AdonisJS 7, Node.js 24 or later and Account Kit 0.17.5 with the session strategy and
 `sessionManagement` enabled. Use a server-side session store so sign-out invalidates a copied
 session cookie.
 

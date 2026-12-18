@@ -41,7 +41,7 @@ Scope: package service path; HTTP request validation, cross-site protection and 
 
 ```mermaid
 flowchart TD
-    A["confirmPassword(input, request); snapshotCurrentAccount"] --> B{"Reject PostgreSQL NUL text; buildConfirmationBinding validates, freezes and hashes the request"}
+    A["confirmPassword(input, request); snapshotCurrentAccount"] --> B{"#bindRequest rejects PostgreSQL NUL text, then buildConfirmationBinding validates, freezes and hashes the request"}
     B -->|Invalid| X["Binding, account/permission, or Kit session refusal; no proof"]
     B -->|Valid| C{"withCurrent accepts account and sign-in; configured authorize allows frozen request?"}
     C -->|No| X

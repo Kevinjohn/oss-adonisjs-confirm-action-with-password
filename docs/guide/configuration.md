@@ -56,6 +56,6 @@ Choose `authorization: 'password-only'` only when the application checks permiss
 
 ## Throttling and input binding
 
-By default, the limiter allows five wrong password checks per account per minute, then blocks for 20 minutes. Register the limiter provider and use a shared store across app processes. Setting `throttle: false` transfers the responsibility to the host route; reserve attempts before hashing.
+By default, each account has five attempt slots per minute. A check reserves a slot before hashing, so a burst can exhaust the budget while checks are still running. Only five completed wrong attempts within the window trigger the 20-minute block. Register the limiter provider and use a shared store across app processes. Setting `throttle: false` transfers the responsibility to the host route; reserve attempts before hashing.
 
 `operation` and `scope` are strings. `intent` must be JSON-compatible and is snapshotted when each method starts: plain objects contribute enumerable string keys, arrays contribute elements, and `-0` is normalised to `0`. Bind only small operation inputs such as IDs, amounts or a digest. The canonical request is passed to the policy and protected callback. Confirmation IDs are opaque strings; do not validate them as UUIDs.

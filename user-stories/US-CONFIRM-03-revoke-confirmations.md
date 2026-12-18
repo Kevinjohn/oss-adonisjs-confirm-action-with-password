@@ -5,8 +5,8 @@ As an account holder, I want confirmations tied to my current sign-in and creden
 **Status:** Current; invalidation follows Account Kit lifecycle changes.
 **Access:** Current registered sign-in and unchanged credential revision are required at spend. Account Kit owns session expiry, revocation and credential updates. The sign-out guarantee needs a server-side session store, because the cookie store keeps a copied session alive ([US-CONFIRM-01](US-CONFIRM-01-issue-confirmation.md), [README requirements](../README.md#supported-adonisjs-versions)).
 **Entry:** No separate control. The host observes refusal on the next protected operation; Account Kit lifecycle operations trigger invalidation.
-**Documentation:** [README confirmation lifecycle](../README.md#key-boundaries)
-**Source:** [`consume`](../src/password_confirmations.ts), [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/1057020503e4035a7d70e6318c05027206b6a120/src/authentication.ts#L344-L381)
+**Documentation:** [Sign-in changes and outstanding confirmations](../docs/guide/operations.md#sign-in-changes-and-outstanding-confirmations)
+**Source:** [`consume`](../src/password_confirmations.ts), [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/2de2db24364ef5bbbd4acd5e842b28fece2358d6/src/authentication.ts#L344-L381)
 **Coverage:** [`tests/revocation.spec.ts`](../tests/revocation.spec.ts)
 
 ## Acceptance criteria
@@ -29,7 +29,7 @@ flowchart TD
 
 ## Code flow
 
-Scope: confirm refusal through the [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/1057020503e4035a7d70e6318c05027206b6a120/src/authentication.ts#L344-L381) or the package spend condition. The [Account Kit lifecycle contract](../README.md#key-boundaries) and linked tests identify the invalidation triggers.
+Scope: confirm refusal through the [Account Kit current-sign-in check](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/2de2db24364ef5bbbd4acd5e842b28fece2358d6/src/authentication.ts#L344-L381) or the package spend condition. The [Account Kit lifecycle contract](../README.md#key-boundaries) and linked tests identify the invalidation triggers.
 
 ```mermaid
 flowchart TD
@@ -43,4 +43,4 @@ flowchart TD
     D -->|Yes| F["Continue the spending transaction as in US-CONFIRM-02"]
 ```
 
-**Code references:** [Spend check](../src/password_confirmations.ts), [shared spend flow](US-CONFIRM-02-spend-confirmation.md#code-flow), [session boundary](../README.md#key-boundaries), [revocation spec](../tests/revocation.spec.ts), [Kit sign-in revocation](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/1057020503e4035a7d70e6318c05027206b6a120/src/authentication.ts#L441-L475), [registry expiry](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/1057020503e4035a7d70e6318c05027206b6a120/src/session_tracking.ts#L57-L77)
+**Code references:** [Spend check](../src/password_confirmations.ts), [shared spend flow](US-CONFIRM-02-spend-confirmation.md#code-flow), [session boundary](../README.md#key-boundaries), [revocation spec](../tests/revocation.spec.ts), [Kit sign-in revocation](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/2de2db24364ef5bbbd4acd5e842b28fece2358d6/src/authentication.ts#L441-L475), [registry expiry](https://github.com/Kevinjohn/oss-adonisjs-account-kit/blob/2de2db24364ef5bbbd4acd5e842b28fece2358d6/src/session_tracking.ts#L57-L77)
