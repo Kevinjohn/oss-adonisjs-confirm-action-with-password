@@ -8,6 +8,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { access, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -15,6 +16,12 @@ import { dirname, join, sep } from 'node:path'
 import { copyFixture } from './fixture.ts'
 import { runCommand } from './harness.ts'
 import { withPostgresSchema } from './postgres.ts'
+import {
+  suiteDependencies,
+  suiteOverrides,
+  verifyInstalledArchive,
+  type SuiteArchive,
+} from '../../helpers/consumer_suite_archives.ts'
 import {
   type Database,
   type Profile,
@@ -26,8 +33,7 @@ import {
 
 const candidateManifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
 
-function peerVersions(profile: Profile) {
-  const manifest = candidateManifest
+function peerVersions(profile: Profile, manifest = candidateManifest) {
   return Object.fromEntries(
     Object.entries(manifest.peerDependencies as Record<string, string>).map(([name, range]) => {
       const selectors = range.split('||').map((part: string) => part.trim())
@@ -37,8 +43,16 @@ function peerVersions(profile: Profile) {
   ) as Record<string, string>
 }
 
-async function installPackedPackage(appRoot: string, archive: string, profile: Profile) {
-  const peers = peerVersions(profile)
+async function installPackedPackage(
+  appRoot: string,
+  archive: string,
+  profile: Profile,
+  suiteArchives: SuiteArchive[] = []
+) {
+  const packedManifest = JSON.parse(
+    execFileSync('tar', ['-xOf', archive, 'package/package.json'], { encoding: 'utf8' })
+  )
+  const peers = peerVersions(profile, packedManifest)
   const packageJson = {
     name: `confirm-action-consumer-${profile}`,
     private: true,
@@ -46,12 +60,17 @@ async function installPackedPackage(appRoot: string, archive: string, profile: P
     packageManager: candidateManifest.packageManager,
     dependencies: {
       [packageName]: `file:${archive}`,
+      ...suiteDependencies(suiteArchives),
       ...Object.fromEntries(
         Object.entries(peers).filter(
           ([name]) => name !== 'typescript' && name !== '@kevinjohn/adonisjs-account-kit'
         )
       ),
-      '@kevinjohn/adonisjs-account-kit': `https://github.com/Kevinjohn/oss-adonisjs-account-kit/releases/download/v${peers['@kevinjohn/adonisjs-account-kit']}/kevinjohn-adonisjs-account-kit-${peers['@kevinjohn/adonisjs-account-kit']}.tgz`,
+      '@kevinjohn/adonisjs-account-kit': suiteArchives.some(
+        ({ name }) => name === '@kevinjohn/adonisjs-account-kit'
+      )
+        ? `file:${suiteArchives.find(({ name }) => name === '@kevinjohn/adonisjs-account-kit')!.path}`
+        : `https://github.com/Kevinjohn/oss-adonisjs-account-kit/releases/download/v${peers['@kevinjohn/adonisjs-account-kit']}/kevinjohn-adonisjs-account-kit-${peers['@kevinjohn/adonisjs-account-kit']}.tgz`,
       'better-sqlite3': '^13.0.0',
       'luxon': profile === 'floor' ? '3.4.4' : '^3.4.4',
       'pg': '^8.0.0',
@@ -95,7 +114,14 @@ async function installPackedPackage(appRoot: string, archive: string, profile: P
   )
   await writeFile(
     join(appRoot, 'pnpm-workspace.yaml'),
-    `allowBuilds:\n  '@swc/core': true\n  better-sqlite3: true\n  esbuild: true\n`
+    `${JSON.stringify(
+      {
+        allowBuilds: { '@swc/core': true, 'better-sqlite3': true, 'esbuild': true },
+        overrides: suiteOverrides(suiteArchives),
+      },
+      null,
+      2
+    )}\n`
   )
   const environment = consumerLoaderEnvironment(appRoot)
   const pnpmVersion = await runCommand({
@@ -150,7 +176,10 @@ function consumerLoaderEnvironment(appRoot: string) {
 async function inspectInstalledPackage(
   appRoot: string,
   profile: Profile,
-  phase: 'configure' | 'runtime'
+  phase: 'configure' | 'runtime',
+  expectedVersion = candidateManifest.version,
+  suiteArchives: SuiteArchive[] = [],
+  candidatePeerDependencies = candidateManifest.peerDependencies
 ) {
   const packageRoot = join(appRoot, 'node_modules', packageName)
   const installedPath = await realpath(packageRoot)
@@ -163,10 +192,14 @@ async function inspectInstalledPackage(
   assert.ok(!installedPath.startsWith(`${sourceRoot}${sep}`), 'Consumer resolved package source')
   const metadata = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
   assert.equal(metadata.name, packageName)
-  assert.equal(metadata.version, candidateManifest.version)
+  assert.equal(metadata.version, expectedVersion)
+  for (const archive of suiteArchives)
+    await verifyInstalledArchive(archive, join(appRoot, 'node_modules', archive.name))
   const installedPeers: Record<string, string> = {}
   const packageRequire = createRequire(join(installedPath, 'package.json'))
-  for (const [name, range] of Object.entries(peerVersions(profile))) {
+  for (const [name, range] of Object.entries(
+    peerVersions(profile, { peerDependencies: candidatePeerDependencies })
+  )) {
     if (phase === 'runtime' && name === '@adonisjs/assembler') continue
     const peerRoot = join(appRoot, 'node_modules', name)
     const peer = JSON.parse(await readFile(join(peerRoot, 'package.json'), 'utf8'))
@@ -274,18 +307,30 @@ export async function runConsumerApp(
   profile: Profile,
   database: Database,
   tempRoot: string,
-  externalPostgres = false
+  externalPostgres = false,
+  suite?: {
+    archives: SuiteArchive[]
+    version: string
+    peerDependencies: Record<string, string>
+  }
 ) {
   const appRoot = join(tempRoot, `${profile}-${database}`)
   await copyFixture(fixtureRoot, appRoot)
-  await installPackedPackage(appRoot, archive, profile)
-  const configureInstall = await inspectInstalledPackage(appRoot, profile, 'configure')
+  await installPackedPackage(appRoot, archive, profile, suite?.archives)
+  const configureInstall = await inspectInstalledPackage(
+    appRoot,
+    profile,
+    'configure',
+    suite?.version,
+    suite?.archives,
+    suite?.peerDependencies
+  )
   const environment = readConsumerEnvironment(appRoot, database, externalPostgres)
   await verifyExports(appRoot, environment)
   await runConsumerHost(
     appRoot,
     environment,
-    candidateManifest.version,
+    suite?.version ?? candidateManifest.version,
     configureInstall.peers.typescript,
     'configure'
   )
@@ -303,12 +348,19 @@ export async function runConsumerApp(
     cwd: appRoot,
     environment: consumerLoaderEnvironment(appRoot),
   })
-  const runtimeInstall = await inspectInstalledPackage(appRoot, profile, 'runtime')
+  const runtimeInstall = await inspectInstalledPackage(
+    appRoot,
+    profile,
+    'runtime',
+    suite?.version,
+    suite?.archives,
+    suite?.peerDependencies
+  )
   await withPostgresSchema(environment, async (isolatedEnvironment) => {
     await runConsumerHost(
       appRoot,
       isolatedEnvironment,
-      candidateManifest.version,
+      suite?.version ?? candidateManifest.version,
       runtimeInstall.peers.typescript,
       'runtime'
     )

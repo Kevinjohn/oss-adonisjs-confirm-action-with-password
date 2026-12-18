@@ -9,7 +9,9 @@
  * file that was distributed with this source code.
  */
 
-import { mkdtemp, mkdir, readdir, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runConsumerApp } from './helpers/consumer/consumer_app.ts'
@@ -22,6 +24,11 @@ import {
 } from './helpers/consumer/harness.ts'
 import { clusterInUse, managedPostgresInvocation } from './helpers/consumer/managed_postgres.ts'
 import { assertSafeTempRoot, readPostgresPort, repoRoot } from './helpers/consumer/settings.ts'
+import {
+  readSuiteInputs,
+  suiteRuntimeClosure,
+  verifyOriginalPins,
+} from './helpers/consumer_suite_archives.ts'
 
 async function packCandidate() {
   await runCommand({ command: 'pnpm', args: ['build'], cwd: repoRoot })
@@ -40,6 +47,13 @@ async function packCandidate() {
 }
 
 const { profiles, databases } = parseConsumerArguments(process.argv.slice(2))
+const suite = await readSuiteInputs(
+  process.env,
+  '@kevinjohn/adonisjs-confirm-action-with-password',
+  'oss-adonisjs-confirm-action-with-password'
+)
+if (suite && (profiles.length !== 1 || databases.length !== 1))
+  throw new Error('Suite archive runs need one --profile and one --database')
 const externalPostgres = process.env.CONSUMER_PG_EXTERNAL === '1'
 if (databases.includes('pg')) readPostgresPort(process.env.DB_PORT)
 installConsumerSignals()
@@ -70,14 +84,67 @@ async function startPostgres() {
 }
 
 try {
-  const archive = await packCandidate()
+  const archive = suite?.candidate.path ?? (await packCandidate())
+  const candidateManifest = suite
+    ? JSON.parse(
+        await runCommand({
+          command: 'tar',
+          args: ['-xOf', archive, 'package/package.json'],
+          cwd: repoRoot,
+        })
+      )
+    : JSON.parse(await readFile(`${repoRoot}/package.json`, 'utf8'))
+  const runtimeArchives = suite ? await suiteRuntimeClosure(suite.archives, suite.candidate) : []
+  if (suite)
+    await verifyOriginalPins(
+      suite.archives.map((entry) => ({
+        path: entry.path,
+        value: JSON.parse(
+          execFileSync('tar', ['-xOf', entry.path, 'package/package.json'], { encoding: 'utf8' })
+        ),
+      })),
+      suite.archives
+    )
   await startPostgres()
   for (const profile of profiles) {
     for (const database of databases) {
-      const result = await runConsumerApp(archive, profile, database, tempRoot, externalPostgres)
+      const result = await runConsumerApp(
+        archive,
+        profile,
+        database,
+        tempRoot,
+        externalPostgres,
+        suite
+          ? {
+              archives: runtimeArchives,
+              version: candidateManifest.version,
+              peerDependencies: candidateManifest.peerDependencies,
+            }
+          : undefined
+      )
       console.log(`\nInstalled-consumer gate passed (${profile}, ${database})`)
       console.log(`Installed package: ${result.installedPath}`)
       console.log(`Installed version: ${result.version}`)
+      if (suite)
+        await writeFile(
+          suite.evidencePath,
+          JSON.stringify(
+            {
+              name: suite.candidate.name,
+              version: suite.candidate.version,
+              sha256: createHash('sha256')
+                .update(await readFile(archive))
+                .digest('hex'),
+              profile,
+              database,
+              archives: Object.fromEntries(
+                runtimeArchives.map(({ name, sha256 }) => [name, sha256])
+              ),
+            },
+            null,
+            2
+          ) + '\n'
+        )
     }
   }
 } catch (error) {

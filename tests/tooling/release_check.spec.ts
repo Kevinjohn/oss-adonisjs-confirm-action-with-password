@@ -106,7 +106,12 @@ process.exit(${digestCase === 'consumer-fails' ? 42 : 0})
     const result = spawnSync('/bin/bash', ['-s'], {
       cwd: root,
       encoding: 'utf8',
-      env: { PATH: bin, GITHUB_REPOSITORY: 'example/fixture', GITHUB_OUTPUT: output },
+      env: {
+        PATH: bin,
+        GITHUB_REPOSITORY: 'example/fixture',
+        GITHUB_OUTPUT: output,
+        GITHUB_SHA: 'a'.repeat(40),
+      },
       input: await readFile(releaseScript, 'utf8'),
     })
     const notes = join(root, 'tmp/release/notes.md')
@@ -114,7 +119,10 @@ process.exit(${digestCase === 'consumer-fails' ? 42 : 0})
       assert.include(result.stdout, 'consumer checked fixture archive', result.stderr)
       assert.equal(result.status, 0, result.stderr)
       assert.include(await readFile(notes, 'utf8'), `SHA-256: \`${digest}\``)
-      assert.equal(await readFile(output, 'utf8'), 'version=1.2.3\ntarball=fixture.tgz\n')
+      assert.match(
+        await readFile(output, 'utf8'),
+        /^version=1\.2\.3\ntarball=fixture\.tgz\nsha256=[a-f0-9]{64}\ncommit=[a-f0-9]{40}\nnotes_sha256=[a-f0-9]{64}\n$/
+      )
     } else if (digestCase === 'consumer-fails') {
       assert.equal(result.status, 42, result.stderr)
       assert.include(result.stdout, 'consumer checked fixture archive')
