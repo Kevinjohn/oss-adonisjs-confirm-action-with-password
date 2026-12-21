@@ -306,8 +306,8 @@ ahead removes rows up to the skew early.
   flows, invalidation rules and Mermaid diagrams.
 - **Host integration**: [configuration and host contracts](#configuration-and-host-contracts).
 - **Project files**: [CHANGELOG.md](CHANGELOG.md),
-  [CONTRIBUTING.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.2/CONTRIBUTING.md),
-  [SECURITY.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.2/SECURITY.md).
+  [CONTRIBUTING.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.2/.github/CONTRIBUTING.md),
+  [SECURITY.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.2/.github/SECURITY.md).
 
 ## Supported AdonisJS versions
 

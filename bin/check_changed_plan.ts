@@ -43,7 +43,7 @@ const isLintable = (path: string) =>
 
 const isDocumentationInput = (path: string) =>
   path.endsWith('.md') ||
-  /^(docs|\.vitepress|patches|src|providers|services|stubs)\//.test(path) ||
+  /^(docs|patches|src|providers|services|stubs)\//.test(path) ||
   [
     '.github/workflows/docs.yml',
     'bin/docs_check.ts',

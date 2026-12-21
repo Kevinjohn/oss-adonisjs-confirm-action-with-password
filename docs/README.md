@@ -16,5 +16,5 @@ Step-up password confirmation for sensitive operations in AdonisJS 7 application
 
 - [README](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/README.md): release installation, full feature notes and support matrix.
 - [Changelog](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/CHANGELOG.md)
-- [Security policy](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/SECURITY.md)
-- [Contributing](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/CONTRIBUTING.md)
+- [Security policy](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/.github/SECURITY.md)
+- [Contributing](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/.github/CONTRIBUTING.md)

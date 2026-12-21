@@ -102,10 +102,10 @@ The workflow also supports a manual deployment from `main`.
 
 - Keep each pull request to one change.
 - Add or update tests. A bug fix should include a test that fails without the fix.
-- Update `README.md` and add a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when
+- Update `README.md` and add a line under `## Unreleased` in [CHANGELOG.md](../CHANGELOG.md) when
   behaviour visible to users changes.
 - Error `code` values are public API. Changing or removing one needs a breaking entry in
-  [CHANGELOG.md](CHANGELOG.md).
+  [CHANGELOG.md](../CHANGELOG.md).
 - Write commit messages in the imperative mood, describing the change.
 
 ## Spelling
@@ -114,7 +114,3 @@ Prose is British English ("behaviour", "authorisation", "normalise", "catalogue"
 framework is "AdonisJS". This covers `README.md`, this file, `user-stories/`, new
 comments and changelog entries. Identifiers, configuration keys, file names, error codes, quoted
 framework/HTTP names, code samples and published changelog entries keep their existing spelling.
-
-## Code of conduct
-
-Everyone taking part in this project follows the [code of conduct](CODE_OF_CONDUCT.md).

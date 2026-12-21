@@ -30,7 +30,7 @@ The resulting SHA-256 must match the value in the GitHub release notes for that 
 
 ## Security model
 
-[README.md](README.md#rules-the-host-must-keep) describes what this package guarantees and what
+[README.md](../README.md#rules-the-host-must-keep) describes what this package guarantees and what
 remains the host application's responsibility (including cross-origin protection on the issuance
 route, shared limiter storage, and resource authorisation).
 
