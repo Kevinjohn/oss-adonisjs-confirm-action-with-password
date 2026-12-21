@@ -4,9 +4,6 @@ import { nav, sidebar } from './navigation.ts'
 const repository = 'https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password'
 
 export default defineConfig({
-  srcDir: 'docs',
-  outDir: 'docs/.vitepress/dist',
-  cacheDir: 'docs/.vitepress/cache',
   title: 'Confirm Action with Password',
   description: 'Step-up password confirmation for sensitive AdonisJS operations',
   base: '/oss-adonisjs-confirm-action-with-password/',

@@ -5,7 +5,7 @@ As a package maintainer, I want to run the packed candidate in isolated AdonisJS
 **Status:** Operator.
 **Access:** Package maintainer with a Node.js 24 checkout, the repository's pnpm version and dependencies, and access to the selected database. The compatibility workflow is available through GitHub Actions.
 **Entry:** Run `pnpm test:consumer` or use the `compat` workflow's installed-consumer matrix.
-**Documentation:** [Local checks](../CONTRIBUTING.md#checks)
+**Documentation:** [Local checks](../.github/CONTRIBUTING.md#checks)
 **Source:** [Consumer runner](../bin/test_consumer.ts), [compatibility workflow](../.github/workflows/compat.yml)
 **Coverage:** [Harness regressions](../tests/tooling/consumer_harness.spec.ts), [host fixture](../tests/fixtures/packed_consumer/host.ts)
 
