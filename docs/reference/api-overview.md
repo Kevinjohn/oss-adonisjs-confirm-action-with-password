@@ -12,7 +12,7 @@ The public entry points below link to their TypeScript source in the repository.
 
 ## Generate and preview the reference
 
-Use Node.js 24 and install the repository dependencies with `pnpm install --frozen-lockfile`.
+Use Node.js 24 (24.11.1 or later) and install the repository dependencies with `pnpm install --frozen-lockfile`.
 Run `pnpm docs:dev` and choose **API** in the site navigation to view the generated TypeDoc
 reference at `/reference/api/` under the site's base path. Run `pnpm docs:build` to generate
 the reference and build the site into `docs/.vitepress/dist/`.

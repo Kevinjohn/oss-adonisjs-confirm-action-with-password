@@ -3,7 +3,7 @@
 As a package maintainer, I want to run the packed candidate in isolated AdonisJS consumers so that I can verify the public installation and confirmation journey across supported peer profiles and databases.
 
 **Status:** Operator.
-**Access:** Package maintainer with a Node.js 24 checkout, the repository's pnpm version and dependencies, and access to the selected database. The compatibility workflow is available through GitHub Actions.
+**Access:** Package maintainer with a checkout on Node.js 24 (24.11.1 or later), the repository's pnpm version and dependencies, and access to the selected database. The compatibility workflow is available through GitHub Actions.
 **Entry:** Run `pnpm test:consumer` or use the `compat` workflow's installed-consumer matrix.
 **Documentation:** [Local checks](../.github/CONTRIBUTING.md#checks)
 **Source:** [Consumer runner](../bin/test_consumer.ts), [compatibility workflow](../.github/workflows/compat.yml)
