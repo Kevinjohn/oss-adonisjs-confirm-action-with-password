@@ -4,7 +4,7 @@ See the [reviewed source and peer revisions](README.md). This review covers pack
 
 ## Actors and boundaries
 
-- **Signed-in account holder**: an application user whose current Account Kit sign-in is represented by `CurrentAccountInput`. The package supports Account Kit 0.17.5 using the session strategy with session management on a server-side session store ([README requirements](../README.md#supported-adonisjs-versions)); access-token authentication has no registered sign-in row and is refused.
+- **Signed-in account holder**: an application user whose current Account Kit sign-in is represented by `CurrentAccountInput`. The package supports Account Kit 0.17.6 using the session strategy with session management on a server-side session store ([README requirements](../README.md#supported-adonisjs-versions)); access-token authentication has no registered sign-in row and is refused.
 - **Host application**: owns routes, request validation, cross-site request defences, UI, operation/resource naming (`operation`/`scope`), authorisation in [`authorize`](US-CONFIRM-09-register-authorization.md), the exact `intent`, and any throttle route when package throttling is disabled. The package does not provide a browser UI or endpoints.
 - **Operator**: installs and configures the provider and migration, supplies host callbacks, schedules pruning and handles confirmed-write recovery.
 - **Application test author**: uses the container-managed confirmation service in an application test.

@@ -254,7 +254,7 @@ async function cleanupFixtureResources(
   }
 }
 
-/** Boots a real AdonisJS app with Lucid, the limiter, Account Kit 0.17.5 and this package. */
+/** Boots a real AdonisJS app with Lucid, the limiter, Account Kit 0.17.6 and this package. */
 export async function bootFixture(
   options: {
     strategy?: 'session' | 'access_tokens'
