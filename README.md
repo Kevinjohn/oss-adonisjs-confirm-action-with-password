@@ -2,7 +2,7 @@
 
 [![checks](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/actions/workflows/checks.yml)
 [![coverage](https://codecov.io/gh/Kevinjohn/oss-adonisjs-confirm-action-with-password/branch/main/graph/badge.svg)](https://app.codecov.io/gh/Kevinjohn/oss-adonisjs-confirm-action-with-password)
-[![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933)](package.json)
+[![Node.js 24.11.1+](https://img.shields.io/badge/node-%3E%3D24.11.1-339933)](package.json)
 [![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
 
 > Pre-release (`0.13.2`). Installed from GitHub releases; not published to npm.
@@ -36,7 +36,7 @@ transaction as your write.
 
 ## Install
 
-Requires Node.js 24+, AdonisJS 7, `@adonisjs/assembler` 8.x (dev dependency for configure) and
+Requires Node.js 24.11.1+, AdonisJS 7, `@adonisjs/assembler` 8.x (dev dependency for configure) and
 Account Kit `0.17.5` with `strategy: 'session'` and `sessionManagement` enabled
 ([0.13.2 release notes](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/tag/v0.13.2)):
 
@@ -311,7 +311,7 @@ ahead removes rows up to the skew early.
 
 ## Supported AdonisJS versions
 
-Use AdonisJS 7, Node.js 24 or later and Account Kit 0.17.5 with the session strategy and
+Use AdonisJS 7, Node.js 24.11.1 or later and Account Kit 0.17.5 with the session strategy and
 `sessionManagement` enabled. Use a server-side session store so sign-out invalidates a copied
 session cookie.
 

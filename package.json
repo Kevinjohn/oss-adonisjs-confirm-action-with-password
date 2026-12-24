@@ -3,12 +3,12 @@
   "description": "Ask for the password again before a sensitive operation, in AdonisJS apps on Account Kit",
   "version": "0.13.2",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.11.1"
   },
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": "^24.0.0",
+      "version": "^24.11.1",
       "onFail": "download"
     }
   },
