@@ -67,8 +67,9 @@ test.group('buildConfirmationBinding', () => {
   test('requires short non-empty operation and scope strings', ({ assert }) => {
     assert.throws(() => hashIntent({}, ''), /operation must be/)
     assert.throws(() => hashIntent({}, 'a', 'x'.repeat(256)), /scope must be/)
-    assert.throws(() =>
-      buildConfirmationBinding({ operation: 1 as unknown as string, scope: 's', intent: {} })
+    assert.throws(
+      () => buildConfirmationBinding({ operation: 1 as unknown as string, scope: 's', intent: {} }),
+      /operation must be/
     )
   })
 })
