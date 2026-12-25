@@ -571,6 +571,47 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.6', (group) => {
     )
   })
 
+  test('a fixed-seed proof sequence refuses reuse and expiry at the exact deadline', async ({
+    assert,
+  }) => {
+    const confirmations = fixture.makePasswordConfirmations({ window: '2m' })
+    const { input } = await signInTestUser()
+    let seed = 0x5eed
+    const issued = await confirmations.confirmPassword(input, { ...request, password: PW })
+    const operations = ['spend', 'reuse', 'expire'] as const
+    const outcomes: string[] = []
+
+    for (let step = 0; step < 3; step++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      const operation = operations[seed % operations.length]
+      if (operation === 'expire') fixture.clock.now = issued.expiresAt
+      const result = await readCallResult(
+        confirmations.withConfirmation(
+          input,
+          { ...request, confirmationId: issued.confirmationId },
+          async ({ trx }) => {
+            await trx.table('effects').insert({ label: `seeded proof step ${step}` })
+          }
+        )
+      )
+      outcomes.push(`${operation}:${result}`)
+    }
+
+    assert.deepEqual(outcomes, [
+      'spend:resolved',
+      'reuse:E_PASSWORD_CONFIRMATION_REQUIRED',
+      'expire:E_PASSWORD_CONFIRMATION_REQUIRED',
+    ])
+    assert.lengthOf(await fixture.db.from('effects').where('label', 'seeded proof step 0'), 1)
+    assert.lengthOf(await fixture.db.from('effects').where('label', 'seeded proof step 1'), 0)
+    assert.lengthOf(await fixture.db.from('effects').where('label', 'seeded proof step 2'), 0)
+    const row = await fixture.db
+      .from('password_confirmations')
+      .where('id', issued.confirmationId)
+      .firstOrFail()
+    assert.equal(Number(row.consumed_at), issued.expiresAt - 2 * 60_000)
+  })
+
   test('a stall between the hash and issue past the window issues nothing', async ({ assert }) => {
     let calls = 0
     const confirmations = fixture.makePasswordConfirmations({
