@@ -19,6 +19,7 @@ import {
   testDatabaseClient,
 } from './helpers.ts'
 import type { ConfirmationRequest } from '../src/types.ts'
+import { E_PASSWORD_CONFIRMATION_REQUIRED } from '../src/errors.ts'
 import { PasswordConfirmations } from '../src/password_confirmations.ts'
 import { defineConfig } from '../src/define_config.ts'
 
@@ -206,7 +207,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.6', (group) => {
     assert,
   }) => {
     const confirmations = fixture.makePasswordConfirmations()
-    const { input } = await signInTestUser()
+    const { input, email } = await signInTestUser()
     const hostIntent = {
       method: 'POST',
       path: '/companies/company-1/owner',
@@ -219,23 +220,23 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.6', (group) => {
       password: PW,
     })
 
-    for (const changed of [
-      { ...hostIntent, method: 'PUT' },
-      { ...hostIntent, path: '/companies/company-2/owner' },
-      { ...hostIntent, query: { notify: 'false', source: 'settings' } },
-    ]) {
-      assert.equal(
-        await readCallResult(
-          confirmations.withConfirmation(
-            input,
-            { ...binding, intent: changed, confirmationId },
-            async ({ trx }) => {
-              await trx.table('effects').insert({ label: 'mismatched host intent' })
-            }
-          )
-        ),
-        'E_PASSWORD_CONFIRMATION_REQUIRED'
-      )
+    const other = await signInTestUser()
+    const anotherSession = await fixture.login(email, PW)
+    for (const [actor, intent] of [
+      [input, { ...hostIntent, method: 'PUT' }],
+      [input, { ...hostIntent, path: '/companies/company-2/owner' }],
+      [input, { ...hostIntent, query: { notify: 'false', source: 'settings' } }],
+      [anotherSession, hostIntent],
+      [other.input, hostIntent],
+    ] as const) {
+      const error = await confirmations
+        .withConfirmation(actor, { ...binding, intent, confirmationId }, async ({ trx }) => {
+          await trx.table('effects').insert({ label: 'mismatched host intent' })
+        })
+        .catch((caught) => caught)
+      assert.instanceOf(error, E_PASSWORD_CONFIRMATION_REQUIRED)
+      assert.equal(error.status, 403)
+      assert.equal(error.code, 'E_PASSWORD_CONFIRMATION_REQUIRED')
       assert.lengthOf(await fixture.db.from('effects').where('label', 'mismatched host intent'), 0)
       const row = await fixture.db
         .from('password_confirmations')
@@ -244,9 +245,14 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.6', (group) => {
       assert.isNull(row.consumed_at)
     }
 
-    await confirmations.withConfirmation(input, { ...binding, confirmationId }, async ({ trx }) => {
-      await trx.table('effects').insert({ label: 'matching host intent' })
-    })
+    const reordered = { ...hostIntent, query: { source: 'settings', notify: 'true' } }
+    await confirmations.withConfirmation(
+      input,
+      { ...binding, intent: reordered, confirmationId },
+      async ({ trx }) => {
+        await trx.table('effects').insert({ label: 'matching host intent' })
+      }
+    )
     assert.lengthOf(await fixture.db.from('effects').where('label', 'matching host intent'), 1)
   })
 
@@ -631,67 +637,52 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.6', (group) => {
     const confirmations = fixture.makePasswordConfirmations({ window: '2m' })
     const { input } = await signInTestUser()
     let seed = 0x5eed
-    const issued = await confirmations.confirmPassword(input, { ...request, password: PW })
-    const expiresAtProof = await confirmations.confirmPassword(input, { ...request, password: PW })
-    const effectsAtStart = await fixture.db.from('effects').count('* as total').firstOrFail()
-    const operations = ['spend', 'reuse', 'expire'] as const
-    const outcomes: string[] = []
-
-    for (let step = 0; step < 3; step++) {
-      seed = (seed * 1664525 + 1013904223) >>> 0
-      const operation = operations[seed % operations.length]
-      const proof = operation === 'expire' ? expiresAtProof : issued
-      if (operation === 'expire') fixture.clock.now = expiresAtProof.expiresAt
-      const result = await readCallResult(
-        confirmations.withConfirmation(
-          input,
-          { ...request, confirmationId: proof.confirmationId },
-          async ({ trx }) => {
-            await trx.table('effects').insert({ label: `seeded proof step ${step}` })
-          }
+    const covered = new Set<string>()
+    const effects: string[] = []
+    const label = `proof lifecycle ${input.userId}`
+    for (let step = 0; step < 6; step++) {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0
+      const { confirmationId, expiresAt } = await confirmations.confirmPassword(input, {
+        ...request,
+        password: PW,
+      })
+      const proof = () =>
+        fixture.db.from('password_confirmations').where('id', confirmationId).firstOrFail()
+      const issued = await proof()
+      assert.isNull(issued.consumed_at)
+      assert.equal(Number(issued.expires_at), expiresAt)
+      const expire = seed >>> 31 === 1
+      fixture.clock.now = expire ? expiresAt : expiresAt - 1
+      let consumedAt: number | null = null
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const outcome = await readCallResult(
+          confirmations.withConfirmation(input, { ...request, confirmationId }, async ({ trx }) => {
+            await trx.table('effects').insert({ label: `${label}:${step}:${attempt}` })
+          })
         )
-      )
-      outcomes.push(`${operation}:${result}`)
-      const effectCount = await fixture.db.from('effects').count('* as total').firstOrFail()
-      assert.equal(
-        Number(effectCount.total),
-        Number(effectsAtStart.total) + 1,
-        `step ${step}: effects`
-      )
-      const row = await fixture.db
-        .from('password_confirmations')
-        .where('id', proof.confirmationId)
-        .firstOrFail()
-      if (operation === 'spend') {
-        assert.equal(result, 'resolved', `step ${step}: first spend`)
-        assert.equal(Number(row.consumed_at), fixture.clock.now, `step ${step}: spent row`)
-      } else if (operation === 'reuse') {
-        assert.equal(result, 'E_PASSWORD_CONFIRMATION_REQUIRED', `step ${step}: reuse refused`)
-        assert.equal(Number(row.consumed_at), issued.expiresAt - 2 * 60_000)
-      } else {
-        assert.equal(result, 'E_PASSWORD_CONFIRMATION_REQUIRED', `step ${step}: expiry refused`)
-        assert.isNull(row.consumed_at, `step ${step}: expired row stays unspent`)
+        if (expire || consumedAt !== null) {
+          covered.add(expire ? 'expired' : 'reused')
+          assert.equal(outcome, 'E_PASSWORD_CONFIRMATION_REQUIRED')
+        } else {
+          covered.add('spent')
+          assert.equal(outcome, 'resolved')
+          consumedAt = fixture.clock.now
+          effects.push(`${label}:${step}:${attempt}`)
+        }
+        const row = await proof()
+        assert.equal(row.consumed_at === null ? null : Number(row.consumed_at), consumedAt)
+        const writes = await fixture.db
+          .from('effects')
+          .whereLike('label', `${label}:%`)
+          .orderBy('label')
+          .select('label')
+        assert.deepEqual(
+          writes.map((write) => write.label),
+          effects
+        )
       }
     }
-
-    assert.deepEqual(outcomes, [
-      'spend:resolved',
-      'reuse:E_PASSWORD_CONFIRMATION_REQUIRED',
-      'expire:E_PASSWORD_CONFIRMATION_REQUIRED',
-    ])
-    assert.lengthOf(await fixture.db.from('effects').where('label', 'seeded proof step 0'), 1)
-    assert.lengthOf(await fixture.db.from('effects').where('label', 'seeded proof step 1'), 0)
-    assert.lengthOf(await fixture.db.from('effects').where('label', 'seeded proof step 2'), 0)
-    const row = await fixture.db
-      .from('password_confirmations')
-      .where('id', issued.confirmationId)
-      .firstOrFail()
-    assert.equal(Number(row.consumed_at), issued.expiresAt - 2 * 60_000)
-    const expiredRow = await fixture.db
-      .from('password_confirmations')
-      .where('id', expiresAtProof.confirmationId)
-      .firstOrFail()
-    assert.isNull(expiredRow.consumed_at)
+    assert.sameMembers([...covered], ['spent', 'expired', 'reused'])
   })
 
   test('a stall between the hash and issue past the window issues nothing', async ({ assert }) => {
