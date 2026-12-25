@@ -578,17 +578,19 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.6', (group) => {
     const { input } = await signInTestUser()
     let seed = 0x5eed
     const issued = await confirmations.confirmPassword(input, { ...request, password: PW })
+    const expiresAtProof = await confirmations.confirmPassword(input, { ...request, password: PW })
     const operations = ['spend', 'reuse', 'expire'] as const
     const outcomes: string[] = []
 
     for (let step = 0; step < 3; step++) {
       seed = (seed * 1664525 + 1013904223) >>> 0
       const operation = operations[seed % operations.length]
-      if (operation === 'expire') fixture.clock.now = issued.expiresAt
+      const proof = operation === 'expire' ? expiresAtProof : issued
+      if (operation === 'expire') fixture.clock.now = expiresAtProof.expiresAt
       const result = await readCallResult(
         confirmations.withConfirmation(
           input,
-          { ...request, confirmationId: issued.confirmationId },
+          { ...request, confirmationId: proof.confirmationId },
           async ({ trx }) => {
             await trx.table('effects').insert({ label: `seeded proof step ${step}` })
           }
@@ -610,6 +612,11 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.6', (group) => {
       .where('id', issued.confirmationId)
       .firstOrFail()
     assert.equal(Number(row.consumed_at), issued.expiresAt - 2 * 60_000)
+    const expiredRow = await fixture.db
+      .from('password_confirmations')
+      .where('id', expiresAtProof.confirmationId)
+      .firstOrFail()
+    assert.isNull(expiredRow.consumed_at)
   })
 
   test('a stall between the hash and issue past the window issues nothing', async ({ assert }) => {
