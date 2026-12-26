@@ -19,6 +19,7 @@ import {
   testDatabaseClient,
 } from './helpers.ts'
 import type { ConfirmationRequest } from '../src/types.ts'
+import { E_PASSWORD_CONFIRMATION_REQUIRED } from '../src/errors.ts'
 import { PasswordConfirmations } from '../src/password_confirmations.ts'
 import { defineConfig } from '../src/define_config.ts'
 
@@ -202,6 +203,59 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.6', (group) => {
     )
   })
 
+  test('binds an explicit host method, path and query in the confirmation intent', async ({
+    assert,
+  }) => {
+    const confirmations = fixture.makePasswordConfirmations()
+    const { input, email } = await signInTestUser()
+    const hostIntent = {
+      method: 'POST',
+      path: '/companies/company-1/owner',
+      query: { notify: 'true', source: 'settings' },
+      toUserId: 'u2',
+    }
+    const binding = { operation: 'transfer-ownership', scope: 'company-1', intent: hostIntent }
+    const { confirmationId } = await confirmations.confirmPassword(input, {
+      ...binding,
+      password: PW,
+    })
+
+    const other = await signInTestUser()
+    const anotherSession = await fixture.login(email, PW)
+    for (const [actor, intent] of [
+      [input, { ...hostIntent, method: 'PUT' }],
+      [input, { ...hostIntent, path: '/companies/company-2/owner' }],
+      [input, { ...hostIntent, query: { notify: 'false', source: 'settings' } }],
+      [anotherSession, hostIntent],
+      [other.input, hostIntent],
+    ] as const) {
+      const error = await confirmations
+        .withConfirmation(actor, { ...binding, intent, confirmationId }, async ({ trx }) => {
+          await trx.table('effects').insert({ label: 'mismatched host intent' })
+        })
+        .catch((caught) => caught)
+      assert.instanceOf(error, E_PASSWORD_CONFIRMATION_REQUIRED)
+      assert.equal(error.status, 403)
+      assert.equal(error.code, 'E_PASSWORD_CONFIRMATION_REQUIRED')
+      assert.lengthOf(await fixture.db.from('effects').where('label', 'mismatched host intent'), 0)
+      const row = await fixture.db
+        .from('password_confirmations')
+        .where('id', confirmationId)
+        .firstOrFail()
+      assert.isNull(row.consumed_at)
+    }
+
+    const reordered = { ...hostIntent, query: { source: 'settings', notify: 'true' } }
+    await confirmations.withConfirmation(
+      input,
+      { ...binding, intent: reordered, confirmationId },
+      async ({ trx }) => {
+        await trx.table('effects').insert({ label: 'matching host intent' })
+      }
+    )
+    assert.lengthOf(await fixture.db.from('effects').where('label', 'matching host intent'), 1)
+  })
+
   test('a throw after the spend rolls the spend back', async ({ assert }) => {
     const confirmations = fixture.makePasswordConfirmations()
     const { input } = await signInTestUser()
@@ -231,12 +285,18 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.6', (group) => {
       ...request,
       password: PW,
     })
-    const spend = () =>
-      readCallResult(
+    const ready = Promise.withResolvers<void>()
+    let arrivals = 0
+    const spend = async () => {
+      arrivals++
+      if (arrivals === 2) ready.resolve()
+      await ready.promise
+      return readCallResult(
         confirmations.withConfirmation(input, { ...request, confirmationId }, async ({ trx }) => {
           await trx.table('effects').insert({ label: 'spent-twice' })
         })
       )
+    }
     const results = await Promise.all([spend(), spend()])
     assert.deepEqual(results.sort(), ['E_PASSWORD_CONFIRMATION_REQUIRED', 'resolved'])
     assert.lengthOf(await fixture.db.from('effects').where('label', 'spent-twice'), 1)
@@ -570,6 +630,71 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.17.6', (group) => {
       async () => {}
     )
   })
+
+  test('a fixed-seed proof sequence refuses reuse and expiry at the exact deadline (seed {$self})')
+    .with([0x5eed, 0x1bad, 0xdec0])
+    .run(async ({ assert }, initialSeed) => {
+      const covered = new Set<string>()
+
+      const confirmations = fixture.makePasswordConfirmations({ window: '2m' })
+      const { input } = await signInTestUser()
+      let seed = initialSeed
+      const effects: string[] = []
+      const label = `proof lifecycle ${input.userId}:seed-${initialSeed}`
+      for (let step = 0; step < 6; step++) {
+        const message = `seed ${initialSeed}, step ${step}`
+        seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0
+        const { confirmationId, expiresAt } = await confirmations.confirmPassword(input, {
+          ...request,
+          password: PW,
+        })
+        const proof = () =>
+          fixture.db.from('password_confirmations').where('id', confirmationId).firstOrFail()
+        const issued = await proof()
+        assert.isNull(issued.consumed_at, message)
+        assert.equal(Number(issued.expires_at), expiresAt, message)
+        const expire = seed >>> 31 === 1
+        fixture.clock.now = expire ? expiresAt : expiresAt - 1
+        let consumedAt: number | null = null
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const outcome = await readCallResult(
+            confirmations.withConfirmation(
+              input,
+              { ...request, confirmationId },
+              async ({ trx }) => {
+                await trx.table('effects').insert({ label: `${label}:${step}:${attempt}` })
+              }
+            )
+          )
+          if (expire || consumedAt !== null) {
+            covered.add(expire ? 'expired' : 'reused')
+            assert.equal(outcome, 'E_PASSWORD_CONFIRMATION_REQUIRED', message)
+          } else {
+            covered.add('spent')
+            assert.equal(outcome, 'resolved', message)
+            consumedAt = fixture.clock.now
+            effects.push(`${label}:${step}:${attempt}`)
+          }
+          const row = await proof()
+          assert.equal(
+            row.consumed_at === null ? null : Number(row.consumed_at),
+            consumedAt,
+            message
+          )
+          const writes = await fixture.db
+            .from('effects')
+            .whereLike('label', `${label}:%`)
+            .orderBy('label')
+            .select('label')
+          assert.deepEqual(
+            writes.map((write) => write.label),
+            effects,
+            message
+          )
+        }
+      }
+      assert.sameMembers([...covered], ['spent', 'expired', 'reused'])
+    })
 
   test('a stall between the hash and issue past the window issues nothing', async ({ assert }) => {
     let calls = 0
