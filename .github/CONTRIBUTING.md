@@ -74,12 +74,13 @@ default.
 
 Use Node.js 24 (24.11.1 or later) and run `pnpm install --frozen-lockfile` before using the documentation scripts.
 
-| Script            | What it does                                                                                              |
-| ----------------- | --------------------------------------------------------------------------------------------------------- |
-| `pnpm docs:check` | Validates local Markdown links, heading anchors and marked source examples directly from a fresh checkout |
-| `pnpm docs:api`   | Generates the TypeDoc reference under `docs/reference/api/`                                               |
-| `pnpm docs:dev`   | Generates the API reference and starts the VitePress preview                                              |
-| `pnpm docs:build` | Generates the API reference and builds the site into `docs/.vitepress/dist/`                              |
+| Script              | What it does                                                                                              |
+| ------------------- | --------------------------------------------------------------------------------------------------------- |
+| `pnpm docs:check`   | Validates local Markdown links, heading anchors and marked source examples directly from a fresh checkout |
+| `pnpm docs:api`     | Generates the TypeDoc reference under `docs/reference/api/`                                               |
+| `pnpm docs:dev`     | Generates the API reference and starts the Astro development server                                       |
+| `pnpm docs:build`   | Generates the API reference and builds the site into `docs/dist/`                                         |
+| `pnpm docs:preview` | Serves the built site locally with search enabled.                                                        |
 
 The preview and build generate their own API input. Keep generated output out of source control.
 `pnpm check:changed` selects both `docs:check` and `docs:build` when Markdown, site configuration,
