@@ -5,7 +5,7 @@
 [![Node.js 24.11.1+](https://img.shields.io/badge/node-%3E%3D24.11.1-339933)](package.json)
 [![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
 
-> Pre-release (`0.13.3`). Installed from GitHub releases; not published to npm.
+> Pre-release (`0.13.4`). Installed from GitHub releases; not published to npm.
 
 Step-up password confirmation for sensitive operations in AdonisJS 7 applications using
 [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit) — for example:
@@ -37,11 +37,11 @@ transaction as your write.
 ## Install
 
 Requires Node.js 24.11.1+, AdonisJS 7, `@adonisjs/assembler` 8.x (dev dependency for configure) and
-Account Kit `0.17.6` with `strategy: 'session'` and `sessionManagement` enabled
-([0.13.3 release notes](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/tag/v0.13.3)):
+Account Kit `0.18.0` with `strategy: 'session'` and `sessionManagement` enabled
+([0.13.4 release notes](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/tag/v0.13.4)):
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.13.3/kevinjohn-adonisjs-confirm-action-with-password-0.13.3.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.13.4/kevinjohn-adonisjs-confirm-action-with-password-0.13.4.tgz
 node ace configure @kevinjohn/adonisjs-confirm-action-with-password
 node ace migration:run
 ```
@@ -289,7 +289,7 @@ ahead removes rows up to the skew early.
 
 | Package                                                                          | Role                                                                                                                                                                                                             |
 | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit)             | Core account lifecycle (required peer `0.17.6`)                                                                                                                                                                  |
+| [Account Kit](https://github.com/Kevinjohn/oss-adonisjs-account-kit)             | Core account lifecycle (required peer `0.18.0`)                                                                                                                                                                  |
 | [Account Admission](https://github.com/Kevinjohn/oss-adonisjs-account-admission) | Domain allowlists, invitation evidence and approval queues                                                                                                                                                       |
 | [Access Control](https://github.com/Kevinjohn/oss-adonisjs-access-control)       | Team memberships, ranked roles and Bouncer abilities                                                                                                                                                             |
 | **Confirm Action with Password**                                                 | Step-up password confirmation (this package)                                                                                                                                                                     |
@@ -302,16 +302,16 @@ ahead removes rows up to the skew early.
 - [Documentation site](https://kevinjohn.github.io/oss-adonisjs-confirm-action-with-password/) and
   [Documentation for main](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/main/docs/README.md)
   cover setup, operations and the generated API.
-- **User stories**: [user-stories/README.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.3/user-stories/README.md) — source-reviewed confirmation
+- **User stories**: [user-stories/README.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.4/user-stories/README.md) — source-reviewed confirmation
   flows, invalidation rules and Mermaid diagrams.
 - **Host integration**: [configuration and host contracts](#configuration-and-host-contracts).
 - **Project files**: [CHANGELOG.md](CHANGELOG.md),
-  [CONTRIBUTING.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.3/.github/CONTRIBUTING.md),
-  [SECURITY.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.3/.github/SECURITY.md).
+  [CONTRIBUTING.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.4/.github/CONTRIBUTING.md),
+  [SECURITY.md](https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/blob/v0.13.4/.github/SECURITY.md).
 
 ## Supported AdonisJS versions
 
-Use AdonisJS 7, Node.js 24.11.1 or later and Account Kit 0.17.6 with the session strategy and
+Use AdonisJS 7, Node.js 24.11.1 or later and Account Kit 0.18.0 with the session strategy and
 `sessionManagement` enabled. Use a server-side session store so sign-out invalidates a copied
 session cookie.
 
