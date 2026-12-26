@@ -2,12 +2,12 @@
 
 ## Requirements
 
-Use Node.js 24.11.1 or later, AdonisJS 7, `@adonisjs/assembler` 8.x for the configure command, and Account Kit `0.17.6` with session authentication and `sessionManagement` enabled. Install `@adonisjs/limiter` and register its provider when the default throttle is enabled. The package's current release is distributed as a GitHub release archive rather than npm; use the exact archive shown below.
+Use Node.js 24.11.1 or later, AdonisJS 7, `@adonisjs/assembler` 8.x for the configure command, and Account Kit `0.18.0` with session authentication and `sessionManagement` enabled. Install `@adonisjs/limiter` and register its provider when the default throttle is enabled. The package's current release is distributed as a GitHub release archive rather than npm; use the exact archive shown below.
 
 ## Install and configure
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.13.3/kevinjohn-adonisjs-confirm-action-with-password-0.13.3.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-confirm-action-with-password/releases/download/v0.13.4/kevinjohn-adonisjs-confirm-action-with-password-0.13.4.tgz
 node ace configure @kevinjohn/adonisjs-confirm-action-with-password
 node ace migration:run
 ```

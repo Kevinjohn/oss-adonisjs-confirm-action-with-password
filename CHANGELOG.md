@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.13.4 - 2026-12-26
+
+- Require Account Kit 0.18.0 exactly. Upgrade both packages together.
+- Extend the tests for session and actor isolation, concurrent spending and proof expiry.
+
 ## 0.13.3 - 2026-12-24
 
 - Require Node.js 24.11.1 or later.
