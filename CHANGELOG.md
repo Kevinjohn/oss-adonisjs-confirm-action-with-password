@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.13.5 - 2026-12-27
+
+- Require Account Kit 0.18.1 exactly. Upgrade both packages together.
 - Move the guides and generated API reference to Astro Starlight. The documentation build checks
   local links, assets and heading anchors in the downloadable site.
 
