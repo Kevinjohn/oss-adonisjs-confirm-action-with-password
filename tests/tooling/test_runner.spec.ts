@@ -44,7 +44,7 @@ test('a run whose only tests are skipped fails as executing no tests', async ({ 
   assert.match(result.text, /No tests executed/)
 }).timeout(30_000)
 
-test('a run with one passing test and one skipped test passes', async ({ cleanup }) => {
+test('a run with one passing test and one skipped test fails', async ({ cleanup }) => {
   const result = await runSpecs(
     {
       'skipped.spec.ts': skipped,
@@ -52,6 +52,6 @@ test('a run with one passing test and one skipped test passes', async ({ cleanup
     },
     cleanup
   )
-  assert.equal(result.code, 0, result.text)
-  assert.doesNotMatch(result.text, /No tests executed/)
+  assert.equal(result.code, 1, result.text)
+  assert.match(result.text, /Unexpected test results: 1 skipped, 0 todo/)
 }).timeout(30_000)

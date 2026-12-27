@@ -11,13 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { RuntimeException } from '@adonisjs/core/exceptions'
 import { test } from '@japa/runner'
 import type { Fixture } from './helpers.ts'
-import {
-  bootFixture,
-  buildThrottleKeys,
-  readCallResult,
-  makeSessionGuard,
-  testDatabaseClient,
-} from './helpers.ts'
+import { bootFixture, buildThrottleKeys, readCallResult, makeSessionGuard } from './helpers.ts'
 import type { ConfirmationRequest } from '../src/types.ts'
 import { E_PASSWORD_CONFIRMATION_REQUIRED } from '../src/errors.ts'
 import { PasswordConfirmations } from '../src/password_confirmations.ts'
@@ -66,7 +60,7 @@ test.group('PasswordConfirmations lifecycle on Account Kit 0.18.0', (group) => {
       async () => {}
     )
     assert.isString(issued.confirmationId)
-  }).skip(testDatabaseClient !== 'better-sqlite3')
+  }).tags(['@sqlite'])
 
   test('issues after the password check and spends exactly once, with the product write', async ({
     assert,
