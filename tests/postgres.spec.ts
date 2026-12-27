@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { RuntimeException } from '@adonisjs/core/exceptions'
 import { MigrationRunner } from '@adonisjs/lucid/migration'
 import { test } from '@japa/runner'
-import { bootFixture, readCallResult, testDatabaseClient } from './helpers.ts'
+import { bootFixture, readCallResult } from './helpers.ts'
 import { PasswordConfirmations } from '../src/password_confirmations.ts'
 import { defineConfig } from '../src/define_config.ts'
 
@@ -196,7 +196,7 @@ test('PostgreSQL migrates the confirmation table and enforces its session cascad
   if (migrate.error) throw migrate.error
   assert.isTrue(await db.connection().schema.hasTable('password_confirmations'))
 })
-  .skip(testDatabaseClient !== 'pg')
+  .tags(['@pg'])
   .timeout(30_000)
 
 test('fixture acquisition removes its PostgreSQL schema and temporary app root after migration failure', async ({
@@ -258,7 +258,7 @@ export default class extends BaseSchema {
     }
   )
 })
-  .skip(testDatabaseClient !== 'pg')
+  .tags(['@pg'])
   .timeout(30_000)
 
 test('PostgreSQL commits exactly one of two overlapping protected spends', async ({
@@ -337,7 +337,7 @@ test('PostgreSQL commits exactly one of two overlapping protected spends', async
   assert.isTrue(contenderUpdated, 'the contender attempted the confirmation update after release')
   assert.deepEqual(await db.from('effects').select('label'), [{ label: 'first' }])
 })
-  .skip(testDatabaseClient !== 'pg')
+  .tags(['@pg'])
   .timeout(30_000)
 
 test('PostgreSQL issuance and prune can contend for multiple expired confirmations', async ({
@@ -404,7 +404,7 @@ test('PostgreSQL issuance and prune can contend for multiple expired confirmatio
   assert.strictEqual(await service.prune(), 1)
   assert.lengthOf(await db.from('password_confirmations'), 0)
 })
-  .skip(testDatabaseClient !== 'pg')
+  .tags(['@pg'])
   .timeout(30_000)
 
 test('PostgreSQL rejects NUL request text before verification or SQL binding', async ({
@@ -473,7 +473,7 @@ test('PostgreSQL rejects NUL request text before verification or SQL binding', a
     assert.equal(reads, 1, 'Validation and SQL must use the same snapshotted confirmation ID')
   }
 })
-  .skip(testDatabaseClient !== 'pg')
+  .tags(['@pg'])
   .timeout(30_000)
 
 test('PostgreSQL contention diagnostics omit unrelated session SQL', async ({
@@ -542,5 +542,5 @@ test('PostgreSQL contention diagnostics omit unrelated session SQL', async ({
     await unrelated.end()
   }
 })
-  .skip(testDatabaseClient !== 'pg')
+  .tags(['@pg'])
   .timeout(30_000)
