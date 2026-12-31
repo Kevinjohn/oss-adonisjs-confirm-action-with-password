@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.13.7 - 2026-12-31
+
+- Require Account Kit 0.18.3 exactly. Upgrade both packages together.
+- Refresh the confirmation, throttling, and release-verification user stories.
+
 ## 0.13.6 - 2026-12-29
 
 - Require Account Kit 0.18.2 exactly. Upgrade both packages together.
