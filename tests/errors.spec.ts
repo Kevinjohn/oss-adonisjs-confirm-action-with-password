@@ -83,38 +83,25 @@ test.group('errors', () => {
     ])
     .run(async ({ assert }, { error, code, status, message, retryAfter }) => {
       const ctx = new HttpContextFactory().create()
-      ctx.response.type('html')
+      ctx.request.request.headers.accept = 'text/html'
+      ctx.response.type('html').header('Cache-Control', 'public')
       await new ExceptionHandler().handle(error, ctx)
       assert.equal(ctx.response.getStatus(), status)
       assert.equal(ctx.response.getHeader('cache-control'), 'no-store')
       assert.equal(ctx.response.getHeader('content-type'), 'application/json; charset=utf-8')
       assert.equal(ctx.response.getHeader('retry-after'), retryAfter)
       assert.deepEqual(ctx.response.getBody(), { errors: [{ code, message }] })
+
+      const i18n = { t: (...args: unknown[]) => JSON.stringify(args) }
+      const translated = Object.assign(new HttpContextFactory().create(), { i18n })
+      await error.handle(error as never, translated)
+      const [entry] = translated.response.getBody().errors
+      assert.deepEqual(JSON.parse(entry.message), [`errors.${code}`, {}, message])
     })
 
-  test('translates through ctx.i18n with the fixed English fallback', async ({ assert }) => {
-    const seen: unknown[] = []
-    const ctx = Object.assign(new HttpContextFactory().create(), {
-      i18n: {
-        t(...args: unknown[]) {
-          seen.push(args)
-          return 'Demande refusée.'
-        },
-      },
-    })
+  test('keeps the reason of an invalid request on the exception', ({ assert }) => {
     const error = new E_PASSWORD_CONFIRMATION_INVALID_REQUEST('intent is required')
-    await error.handle(error, ctx)
     assert.equal(error.message, 'Invalid password confirmation request: intent is required')
-    assert.deepEqual(seen, [
-      [
-        'errors.E_PASSWORD_CONFIRMATION_INVALID_REQUEST',
-        {},
-        'Invalid password confirmation request.',
-      ],
-    ])
-    assert.deepEqual(ctx.response.getBody(), {
-      errors: [{ code: 'E_PASSWORD_CONFIRMATION_INVALID_REQUEST', message: 'Demande refusée.' }],
-    })
   })
 
   test('leaves the host setup fault to the application exception handler', ({ assert }) => {
