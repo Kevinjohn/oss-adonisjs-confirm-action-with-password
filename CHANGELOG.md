@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 - 2027-01-01
 
+- Require Account Kit 0.19.0 exactly. Upgrade both packages together.
 - **Breaking:** confirmation refusals answer `{ errors: [{ code, message }] }` with
   `Cache-Control: no-store` for every `Accept` header. They no longer use the application's content
   negotiation and status pages. The message is translated under `errors.<code>` when `ctx.i18n`
