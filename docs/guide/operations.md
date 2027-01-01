@@ -12,7 +12,9 @@ Import errors from the package root and match them with `instanceof errors.<CODE
 | `E_PASSWORD_CONFIRMATION_INVALID_REQUEST`           |    400 | Malformed operation, scope or non-JSON intent.                                       |
 | `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED` |    500 | Account Kit did not provide the required session registry row.                       |
 
-A 429 can arrive while other checks are still running. Wait for the interval in `retryAfterSeconds` before retrying. If the host replaces the default exception handler, it must send the retry header itself.
+Every exception in the table except `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED` answers with its status, `Cache-Control: no-store` and `{ errors: [{ code, message }] }`, whatever the request's `Accept` header. When `ctx.i18n` exists, the message is translated under `errors.<code>`. `E_PASSWORD_CONFIRMATION_INVALID_REQUEST` answers with a fixed message and keeps its reason in `error.message` for your logs. Catch the exception in your HTTP exception handler to render a page instead.
+
+A 429 can arrive while other checks are still running. Wait for the interval in `retryAfterSeconds` before retrying. If the host renders the exception itself, it must send the retry header itself.
 
 Account Kit's `E_ACCOUNT_KIT_POST_COMMIT` passes through with `error.committed === true`. A post-commit failure means the transaction may already have taken effect:
 

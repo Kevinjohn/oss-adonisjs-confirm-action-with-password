@@ -98,7 +98,7 @@ test.group('Wrong-password throttling', (group) => {
   })
   group.each.timeout(60_000)
 
-  test('throttled exception sends Retry-After while preserving negotiated HTTP errors', async ({
+  test('throttled exception sends Retry-After and the same errors body for every Accept', async ({
     assert,
   }) => {
     const confirmations = fixture.makePasswordConfirmations({ throttle: { requests: 1 } })
@@ -130,20 +130,21 @@ test.group('Wrong-password throttling', (group) => {
       assert.isNull(denied.headers.get('retry-after'))
       await denied.arrayBuffer()
 
-      for (const accept of ['application/json', 'application/vnd.api+json']) {
+      for (const accept of ['text/html', 'application/json', 'application/vnd.api+json']) {
         const response = await send(accept)
         assert.equal(response.status, 429)
         assert.isAbove(actualRetryAfter!, 0)
         assert.equal(response.headers.get('retry-after'), String(actualRetryAfter))
-        const body = await response.json()
-        const message = 'Too many attempts. Try again later.'
-        if (accept === 'application/json') {
-          assert.deepEqual(body, { message })
-        } else {
-          assert.deepEqual(body, {
-            errors: [{ title: message, code: 'E_PASSWORD_CONFIRMATION_THROTTLED', status: 429 }],
-          })
-        }
+        assert.equal(response.headers.get('cache-control'), 'no-store')
+        assert.equal(response.headers.get('content-type'), 'application/json; charset=utf-8')
+        assert.deepEqual(await response.json(), {
+          errors: [
+            {
+              code: 'E_PASSWORD_CONFIRMATION_THROTTLED',
+              message: 'Too many attempts. Try again later.',
+            },
+          ],
+        })
       }
     } finally {
       await new Promise<void>((resolve, reject) =>

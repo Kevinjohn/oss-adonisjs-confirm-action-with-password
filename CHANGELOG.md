@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Breaking:** confirmation refusals answer `{ errors: [{ code, message }] }` with
+  `Cache-Control: no-store` for every `Accept` header. They no longer use the application's content
+  negotiation and status pages. The message is translated under `errors.<code>` when `ctx.i18n`
+  exists. Catch the exception in your HTTP exception handler to render a page.
+- `E_PASSWORD_CONFIRMATION_INVALID_REQUEST` no longer sends its internal reason to the client. The
+  reason stays in `error.message`.
+
 ## 0.13.7 - 2026-12-31
 
 - Require Account Kit 0.18.3 exactly. Upgrade both packages together.
