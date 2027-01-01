@@ -130,12 +130,13 @@ test.group('Wrong-password throttling', (group) => {
       assert.isNull(denied.headers.get('retry-after'))
       await denied.arrayBuffer()
 
-      for (const accept of ['application/json', 'application/vnd.api+json']) {
+      for (const accept of ['text/html', 'application/json', 'application/vnd.api+json']) {
         const response = await send(accept)
         assert.equal(response.status, 429)
         assert.isAbove(actualRetryAfter!, 0)
         assert.equal(response.headers.get('retry-after'), String(actualRetryAfter))
         assert.equal(response.headers.get('cache-control'), 'no-store')
+        assert.equal(response.headers.get('content-type'), 'application/json; charset=utf-8')
         assert.deepEqual(await response.json(), {
           errors: [
             {

@@ -83,9 +83,11 @@ test.group('errors', () => {
     ])
     .run(async ({ assert }, { error, code, status, message, retryAfter }) => {
       const ctx = new HttpContextFactory().create()
+      ctx.response.type('html')
       await new ExceptionHandler().handle(error, ctx)
       assert.equal(ctx.response.getStatus(), status)
       assert.equal(ctx.response.getHeader('cache-control'), 'no-store')
+      assert.equal(ctx.response.getHeader('content-type'), 'application/json; charset=utf-8')
       assert.equal(ctx.response.getHeader('retry-after'), retryAfter)
       assert.deepEqual(ctx.response.getBody(), { errors: [{ code, message }] })
     })
