@@ -265,6 +265,13 @@ Match exceptions via `instanceof errors.<CODE>` from
 | `E_PASSWORD_CONFIRMATION_INVALID_REQUEST`           | 400    | Malformed `operation`, `scope` or non-JSON `intent`                             |
 | `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED` | 500    | Missing Account Kit session row                                                 |
 
+Every exception in the table except `E_PASSWORD_CONFIRMATION_SESSION_REGISTRY_REQUIRED` answers with its
+status, `Cache-Control: no-store` and `{ errors: [{ code, message }] }`, whatever the request's
+`Accept` header. When `ctx.i18n` exists, the message is translated under `errors.<code>`.
+`E_PASSWORD_CONFIRMATION_INVALID_REQUEST` answers with a fixed message and keeps its reason in
+`error.message` for your logs. Catch the exception in your HTTP exception handler to render a page
+instead.
+
 Account Kit's `E_ACCOUNT_KIT_POST_COMMIT` (`error.committed === true`) passes through. It means
 an Account Kit transaction committed before a post-commit callback failed. Recovery depends on
 which stage was reached:

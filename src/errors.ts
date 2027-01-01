@@ -8,20 +8,33 @@
  */
 
 import { Exception } from '@adonisjs/core/exceptions'
-import { ExceptionHandler, type HttpContext } from '@adonisjs/core/http'
+import type { HttpContext } from '@adonisjs/core/http'
 
-class ThrottledExceptionRenderer extends ExceptionHandler {
-  protected debug = false
+/** The slice of `@adonisjs/i18n`'s translator the error handler uses. */
+interface Translator {
+  t(key: string, data: Record<string, unknown>, fallback: string): string
+}
 
-  render(error: PasswordConfirmationThrottledException, ctx: HttpContext) {
-    return this.renderError(this.toHttpError(error), ctx)
+/** Shared HTTP response for the refusals a client can act on. */
+class PasswordConfirmationException extends Exception {
+  /**
+   * Sends the exception's status, `Cache-Control: no-store` and `{ errors: [{ code, message }] }`.
+   * The message is `ctx.i18n.t('errors.<code>', {}, <English>)` when `ctx.i18n` exists. The English
+   * is the class's fixed message, never an instance's internal reason.
+   */
+  async handle(error: this, ctx: HttpContext): Promise<void> {
+    const english = (error.constructor as typeof Exception).message!
+    const i18n = (ctx as { i18n?: Translator }).i18n
+    const message = i18n ? i18n.t(`errors.${error.code}`, {}, english) : english
+    ctx.response
+      .status(error.status)
+      .header('Cache-Control', 'no-store')
+      .json({ errors: [{ code: error.code, message }] })
   }
 }
 
-const throttledExceptionRenderer = new ThrottledExceptionRenderer()
-
 /** The confirmation is missing, spent, expired, or bound to another session, credential or request. */
-export class PasswordConfirmationRequiredException extends Exception {
+export class PasswordConfirmationRequiredException extends PasswordConfirmationException {
   static code = 'E_PASSWORD_CONFIRMATION_REQUIRED'
   static status = 403
   static message = 'Confirm this action again.'
@@ -32,7 +45,7 @@ export class PasswordConfirmationRequiredException extends Exception {
 }
 
 /** The password did not match. It already counts against the built-in per-account throttle. */
-export class PasswordConfirmationDeniedException extends Exception {
+export class PasswordConfirmationDeniedException extends PasswordConfirmationException {
   static code = 'E_PASSWORD_CONFIRMATION_DENIED'
   static status = 403
   static message = 'Incorrect password.'
@@ -43,7 +56,7 @@ export class PasswordConfirmationDeniedException extends Exception {
 }
 
 /** Too many wrong passwords for this account; retry after `retryAfterSeconds`. */
-export class PasswordConfirmationThrottledException extends Exception {
+export class PasswordConfirmationThrottledException extends PasswordConfirmationException {
   static code = 'E_PASSWORD_CONFIRMATION_THROTTLED'
   static status = 429
   static message = 'Too many attempts. Try again later.'
@@ -51,15 +64,15 @@ export class PasswordConfirmationThrottledException extends Exception {
     super()
   }
 
-  /** Sends the retry delay in `Retry-After` and renders the standard 429 response. */
-  handle(error: PasswordConfirmationThrottledException, ctx: HttpContext) {
+  /** Adds the retry delay in `Retry-After` to the shared response. */
+  override async handle(error: this, ctx: HttpContext): Promise<void> {
     ctx.response.header('Retry-After', String(error.retryAfterSeconds))
-    return throttledExceptionRenderer.render(error, ctx)
+    await super.handle(error, ctx)
   }
 }
 
 /** The window passed between the password check and issue. */
-export class PasswordConfirmationStaleException extends Exception {
+export class PasswordConfirmationStaleException extends PasswordConfirmationException {
   static code = 'E_PASSWORD_CONFIRMATION_STALE'
   static status = 403
   static message = 'Confirm this action again.'
@@ -70,7 +83,7 @@ export class PasswordConfirmationStaleException extends Exception {
 }
 
 /** The host authorisation callback (`authorize`) refused the operation. */
-export class PasswordConfirmationForbiddenException extends Exception {
+export class PasswordConfirmationForbiddenException extends PasswordConfirmationException {
   static code = 'E_PASSWORD_CONFIRMATION_FORBIDDEN'
   static status = 403
   static message = 'This action is not allowed.'
@@ -80,10 +93,15 @@ export class PasswordConfirmationForbiddenException extends Exception {
   }
 }
 
-/** `operation`, `scope` or `intent` is malformed. */
-export class InvalidPasswordConfirmationRequestException extends Exception {
+/**
+ * `operation`, `scope` or `intent` is malformed. `message` names the reason for logs; the HTTP
+ * response carries only the class's fixed message.
+ */
+export class InvalidPasswordConfirmationRequestException extends PasswordConfirmationException {
   static code = 'E_PASSWORD_CONFIRMATION_INVALID_REQUEST'
   static status = 400
+  static message = 'Invalid password confirmation request.'
+
   constructor(reason: string) {
     super(`Invalid password confirmation request: ${reason}`)
   }
