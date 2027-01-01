@@ -20,7 +20,7 @@ const KIT_READS = {
   users: ['id', 'password'],
   account_sessions: ['id', 'user_id', 'handle_hash'],
 }
-const SUPPORTED_KIT = '0.18.3'
+const SUPPORTED_KIT = '0.19.0'
 
 let fixture: Fixture
 
