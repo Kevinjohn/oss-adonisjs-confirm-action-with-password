@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.1 - 2027-01-02
+
+- Require Account Kit 0.19.1 exactly. Upgrade both packages together.
+- Build and test with patched `minimatch` and `glob` releases. Applications never install them
+  through this package, and its published code is unchanged.
+
 ## 0.14.0 - 2027-01-01
 
 - Require Account Kit 0.19.0 exactly. Upgrade both packages together.
